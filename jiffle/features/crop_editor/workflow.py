@@ -84,14 +84,26 @@ def _analyze_image(connection, settings, media_id, method="local", min_area=10, 
         with Image.open(path) as source:
             if getattr(source, "is_animated", False):
                 raise CropFailure("crop.animated_unsupported", "Animated images are not scanned.")
-            original = ImageOps.exif_transpose(source).convert("RGBA")
-            ow, oh = original.size
-            preview = original.copy()
-            preview.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
-            box, confidence = _detect_box(preview, tolerance)
-            sx, sy = ow / preview.width, oh / preview.height
-            scaled = (int(box[0]*sx), int(box[1]*sy), min(ow, int(box[2]*sx+.999)), min(oh, int(box[3]*sy+.999)))
-            left, top, right, bottom = _verify_full_resolution(original, scaled, tolerance)
+            transposed = ImageOps.exif_transpose(source)
+            try:
+                original = transposed.convert("RGBA")
+            finally:
+                if transposed is not source:
+                    transposed.close()
+            try:
+                ow, oh = original.size
+                preview = original.copy()
+                try:
+                    preview.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+                    box, confidence = _detect_box(preview, tolerance)
+                    pw, ph = preview.width, preview.height
+                finally:
+                    preview.close()
+                sx, sy = ow / pw, oh / ph
+                scaled = (int(box[0]*sx), int(box[1]*sy), min(ow, int(box[2]*sx+.999)), min(oh, int(box[3]*sy+.999)))
+                left, top, right, bottom = _verify_full_resolution(original, scaled, tolerance)
+            finally:
+                original.close()
             pad_x, pad_y = max(1, round(ow*padding)), max(1, round(oh*padding))
             left, top, right, bottom = max(0,left-pad_x), max(0,top-pad_y), min(ow,right+pad_x), min(oh,bottom+pad_y)
             removed = 100 * (1 - (right-left)*(bottom-top)/(ow*oh))

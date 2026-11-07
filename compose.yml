@@ -23,12 +23,15 @@ services:
       JIFFLE_MEDIA_PATH: /media/pics
       JIFFLE_THUMBNAIL_PATH: /data/thumbnails
       JIFFLE_EXPORT_PATH: /data/collections
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "65536"
     ports:
       - "${HOST_PORT}:5001"
     volumes:
       - ./state:/data
       - "${MEDIA_HOST_PATH:-/Volume1/NAS/pics}:/media/pics"
     mem_limit: ${MEM_LIMIT}
+    memswap_limit: ${MEM_LIMIT}
     healthcheck:
       test:
         - CMD
