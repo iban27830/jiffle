@@ -25,6 +25,8 @@ let renderEpoch = 0;
 let editorCounts = {crop: 0, background: 0, trim: 0};
 const collectionDraftRequests = new Map();
 let collectionRequestSequence = 0;
+const exportingCollections = new Set();
+const exportedCollections = new Set();
 let libraryOffset = 0;
 let reviewOffset = 0;
 let reviewSearching = false;
@@ -3294,30 +3296,115 @@ async function showEditor() {
   await render(editorState.cropStatus || editorState.status ? {cropStatus: editorState.cropStatus || editorState.status} : undefined);
 }
 
-async function downloadCollectionArchive(id) {
-  try{const check=await api(`/api/v1/collections/${id}/export-preview`);if(!check.can_export){toast(check.blocked_media?.length?`Crop review required for ${check.blocked_media.map(item=>'#'+item.id).join(', ')}. Open Editor before exporting.`:`Export blocked: ${check.violations.join(', ')}`,true);return;}}catch(error){toast(error.message,true);return;}
+function applyCollectionExportStates() {
+  document.querySelectorAll('.export[data-id], #exportSavedCollection[data-id]').forEach(button => {
+    const id = Number(button.dataset.id);
+    const exporting = exportingCollections.has(id);
+    const exported = !exporting && exportedCollections.has(id);
+    button.disabled = exporting || exported;
+    button.innerHTML = exporting
+      ? '<i data-lucide="refresh-cw" class="spin"></i>Exporting…'
+      : exported
+        ? '<i data-lucide="check"></i>Exported'
+        : '<i data-lucide="download"></i>Export';
+  });
+  document.querySelectorAll('.archive[data-id]').forEach(button => {
+    const id = Number(button.dataset.id);
+    button.disabled = exportingCollections.has(id);
+  });
+  icons();
+}
+function archiveFilenameFromDisposition(header, fallback) {
+  if (typeof header === 'string') {
+    const utf8Match = /filename\*=UTF-8''([^;\s]+)/i.exec(header);
+    if (utf8Match) {
+      try { return decodeURIComponent(utf8Match[1]); } catch {}
+    }
+    const quotedMatch = /filename="([^"]+)"/i.exec(header);
+    if (quotedMatch) return quotedMatch[1];
+  }
+  return fallback;
+}
+async function performArchiveDownload(id) {
+  const check = await api(`/api/v1/collections/${id}/export-preview`);
+  if (!check.can_export) {
+    throw new Error(
+      check.blocked_media?.length
+        ? `Crop review required for ${check.blocked_media.map(item => '#' + item.id).join(', ')}. Open Editor before exporting.`
+        : `Export blocked: ${check.violations.join(', ')}`
+    );
+  }
+  jobStatus.textContent = 'Preparing ZIP archive...';
   toast('Preparing ZIP archive...');
+  const response = await fetch(`/api/v1/collections/${id}/export-archive`);
+  if (!response.ok) {
+    let message = `Request failed: ${response.status}`;
+    try {
+      const payload = await response.json();
+      if (payload?.error?.message) message = payload.error.message;
+    } catch {}
+    throw new Error(message);
+  }
+  const blob = await response.blob();
+  const filename = archiveFilenameFromDisposition(
+    response.headers.get('Content-Disposition'),
+    `collection-${id}.zip`,
+  );
+  const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.href = `/api/v1/collections/${id}/export-archive`;
+  link.href = objectUrl;
+  link.download = filename;
   link.rel = 'noopener';
   document.body.append(link);
   link.click();
   link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+}
+async function downloadCollectionArchive(id) {
+  const collectionId = Number(id);
+  if (!collectionId || exportingCollections.has(collectionId)) return;
+  exportingCollections.add(collectionId);
+  applyCollectionExportStates();
+  try {
+    await performArchiveDownload(collectionId);
+    exportedCollections.add(collectionId);
+    toast('ZIP archive ready');
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    exportingCollections.delete(collectionId);
+    jobStatus.textContent = '';
+    applyCollectionExportStates();
+  }
 }
 async function exportCollection(id) {
+  const collectionId = Number(id);
+  if (!collectionId || exportingCollections.has(collectionId) || exportedCollections.has(collectionId)) return;
+  exportingCollections.add(collectionId);
+  applyCollectionExportStates();
   let mode = 'download';
   try { mode = (await api('/api/v1/settings')).collection_export_mode || 'download'; } catch {}
   try {
     if (mode === 'folder' || mode === 'both') {
-      const job = await runJob(() => api(`/api/v1/collections/${id}/export-jobs`, {method:'POST'}));
+      const job = await runJob(() => api(`/api/v1/collections/${collectionId}/export-jobs`, {method:'POST'}));
       toast(`Exported: ${job.result.item_count}`);
     }
-    if (mode === 'download' || mode === 'both') downloadCollectionArchive(id);
-  } catch (error) { toast(error.message, true); }
+    if (mode === 'download' || mode === 'both') {
+      await performArchiveDownload(collectionId);
+      if (mode === 'download') toast('ZIP archive ready');
+    }
+    exportedCollections.add(collectionId);
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    exportingCollections.delete(collectionId);
+    jobStatus.textContent = '';
+    applyCollectionExportStates();
+  }
 }
 workspace.addEventListener('click', event => {
   const button = event.target.closest?.('.archive');
-  if (!button) return;
+  if (!button || button.disabled) return;
   event.preventDefault();
   downloadCollectionArchive(button.dataset.id);
 });
@@ -3360,7 +3447,7 @@ async function showCollections() {
     document.querySelector('#collectionResults').innerHTML = body || '<div class="empty">No collections found</div>';
     document.querySelector('#collectionPager').innerHTML = `<span>${filtered.length} collections</span><button class="icon-btn" id="collectionPrev" title="Previous" ${page===1?'disabled':''}><i data-lucide="chevron-left"></i></button><span>Page ${page} of ${totalPages}</span><button class="icon-btn" id="collectionNext" title="Next" ${page===totalPages?'disabled':''}><i data-lucide="chevron-right"></i></button>`;
     document.querySelector('#collectionPrev').onclick=()=>{page--;render()}; document.querySelector('#collectionNext').onclick=()=>{page++;render()};
-    bindCollectionActions(); icons();
+    bindCollectionActions(); applyCollectionExportStates();
   };
   workspace.innerHTML = `<div class="page"><div class="collection-toolbar"><input id="collectionSearch" class="control" placeholder="Search by name"><select id="collectionPageSize" class="control"><option value="10">10 per page</option><option value="20">20 per page</option><option value="50">50 per page</option></select><select id="collectionView" class="control"><option value="list">List</option><option value="cards">Smart cards</option></select></div><div id="collectionResults" class="item-list"></div><div id="collectionPager" class="collection-pager"></div></div>`;
   document.querySelector('#collectionSearch').value=collectionState.search || ''; document.querySelector('#collectionPageSize').value=String(prefs.pageSize); document.querySelector('#collectionView').value=prefs.view;
@@ -3393,7 +3480,7 @@ async function showSavedCollection(id) {
   if(epoch!==renderEpoch)return;
   setHeader('Collections');
   const collectionMedia=item=>`<figure class="collection-media">${item.media_type==='video'?`<video class="collection-preview" src="${esc(item.content_url)}" poster="${esc(item.thumbnail_url)}" controls preload="metadata"></video>`:`<a class="collection-preview-link" data-media-id="${item.id}" href="${esc(item.content_url)}" target="_blank" rel="noopener"><img class="collection-preview" src="${esc(item.thumbnail_url)}" loading="lazy" alt=""></a>`}<figcaption>${item.source_url?`<a href="${safeHref(item.source_url)}" target="_blank" rel="noopener">Source</a>`:'<span>Unknown source</span>'}<a class="icon-btn collection-library" data-media-id="${item.id}" href="${libraryHref(item.id)}" target="${libraryTarget()}" rel="noopener" title="Open in Library" aria-label="Open in Library"><i data-lucide="images"></i></a></figcaption></figure>`;
-  workspace.innerHTML=`<div class="page collection-page"><div class="page-head"><button class="btn" id="backCollections"><i data-lucide="chevron-left"></i>Collections</button><h2>${esc(c.name)}</h2><span class="badge">${c.items.length}</span><button id="exportSavedCollection" type="button" class="btn"><i data-lucide="download"></i>Export</button><button class="btn archive" data-id="${c.id}" title="Download ZIP"><i data-lucide="file-archive"></i>ZIP</button><button id="copyCollectionSources" class="icon-btn" title="Copy image source links" aria-label="Copy image source links"><i data-lucide="copy"></i></button><button id="reuseCollectionRules" type="button" class="btn" title="Open these rules as a new draft in Collection Builder"><i data-lucide="wand-sparkles"></i>Use rules</button><button id="deleteSavedCollection" type="button" class="icon-btn danger" title="Delete"><i data-lucide="trash-2"></i></button></div><div class="collection-meta"><span>Created: ${esc(formatDateTime(c.created_at))}</span>${c.preset_name?`<span>Preset: ${esc(c.preset_name)}</span>`:''}<span>Rules: ${esc(c.preset_query||(c.included_tags||[]).join(' '))}</span><form id="jiggieForm"><label for="jiggieUrl">URL Jiggie</label><div class="jiggie-control"><input id="jiggieUrl" class="control" type="url" value="${esc(c.jiggie_url||'')}" placeholder="https://jiggie.fun/..."><button class="btn primary"><i data-lucide="save"></i>Save</button>${c.jiggie_url?`<a class="icon-btn" href="${safeHref(c.jiggie_url)}" target="_blank" rel="noopener" title="Open Jiggie"><i data-lucide="external-link"></i></a>`:''}</div></form></div><div class="collection-gallery">${c.items.map(collectionMedia).join('')}</div></div>`;
+  workspace.innerHTML=`<div class="page collection-page"><div class="page-head"><button class="btn" id="backCollections"><i data-lucide="chevron-left"></i>Collections</button><h2>${esc(c.name)}</h2><span class="badge">${c.items.length}</span><button id="exportSavedCollection" data-id="${c.id}" type="button" class="btn"><i data-lucide="download"></i>Export</button><button class="btn archive" data-id="${c.id}" title="Download ZIP"><i data-lucide="file-archive"></i>ZIP</button><button id="copyCollectionSources" class="icon-btn" title="Copy image source links" aria-label="Copy image source links"><i data-lucide="copy"></i></button><button id="reuseCollectionRules" type="button" class="btn" title="Open these rules as a new draft in Collection Builder"><i data-lucide="wand-sparkles"></i>Use rules</button><button id="deleteSavedCollection" type="button" class="icon-btn danger" title="Delete"><i data-lucide="trash-2"></i></button></div><div class="collection-meta"><span>Created: ${esc(formatDateTime(c.created_at))}</span>${c.preset_name?`<span>Preset: ${esc(c.preset_name)}</span>`:''}<span>Rules: ${esc(c.preset_query||(c.included_tags||[]).join(' '))}</span><form id="jiggieForm"><label for="jiggieUrl">URL Jiggie</label><div class="jiggie-control"><input id="jiggieUrl" class="control" type="url" value="${esc(c.jiggie_url||'')}" placeholder="https://jiggie.fun/..."><button class="btn primary"><i data-lucide="save"></i>Save</button>${c.jiggie_url?`<a class="icon-btn" href="${safeHref(c.jiggie_url)}" target="_blank" rel="noopener" title="Open Jiggie"><i data-lucide="external-link"></i></a>`:''}</div></form></div><div class="collection-gallery">${c.items.map(collectionMedia).join('')}</div></div>`;
   document.querySelector('#backCollections').onclick=()=>navigate('collections?screen=list');
   document.querySelector('#exportSavedCollection').onclick=()=>exportCollection(c.id);
   document.querySelector('#copyCollectionSources').onclick=()=>copyCollectionSources(c);
@@ -3421,7 +3508,7 @@ async function showSavedCollection(id) {
   });
   document.querySelectorAll('.collection-library').forEach(node=>node.onclick=libraryLinkClick);
   document.querySelector('#jiggieForm').onsubmit=async event=>{event.preventDefault();try{await api(`/api/v1/collections/${c.id}`,{method:'PATCH',body:JSON.stringify({jiggie_url:document.querySelector('#jiggieUrl').value})});toast('URL saved');}catch(error){toast(error.message,true);}};
-  icons();
+  applyCollectionExportStates();
 }
 
 async function showCollectionBuilder() {
@@ -3495,7 +3582,7 @@ async function showCollectionBuilder() {
     if(!preview){input('builderStatus').textContent='No collection generated yet';return;}
     const similar=preview.most_similar_collection?`Similarity ${Math.round(preview.max_similarity*100)}% with "${esc(preview.most_similar_collection.name)}"`:'';
     input('builderSummary').innerHTML=`<span class="badge ${preview.can_save?'good':'warn'}">Available ${preview.available_count}, selected ${preview.items.length} of ${preview.requested_count}</span>${similar?`<span>${similar}</span>`:''}`;
-    input('builderPreview').innerHTML=preview.items.map((item,index)=>`<article class="builder-card${item.author_limit_exceeded?' limit-warning':''}${item.issue?' invalid-selection':''}"><div class="builder-image"><img src="${esc(item.thumbnail_url)}" data-open-builder-preview="${index}" title="Open full size" loading="lazy" alt="Media #${item.id}"><a class="icon-btn open-builder-library" data-media-id="${item.id}" href="${libraryHref(item.id)}" target="${libraryTarget()}" rel="noopener" title="Open in Library" aria-label="Open in Library"><i data-lucide="images"></i></a>${item.author_limit_exceeded?'<span class="limit-icon" title="Author item limit exceeded"><i data-lucide="triangle-alert"></i></span>':''}<button class="icon-btn swap-builder-item" data-index="${index}" title="Replace"><i data-lucide="refresh-cw"></i></button></div><div><strong>${esc(item.author||'Unknown author')}</strong><small>Media #${item.id} · ${item.usage_count} collections${item.last_used_at?` · ${esc(formatDateTime(item.last_used_at))}`:' · never used'}</small>${item.issue?`<p class="selection-issue">${esc(item.issue)}</p>`:''}</div></article>`).join('')||'<div class="empty">No matching images</div>';
+    input('builderPreview').innerHTML=preview.items.map((item,index)=>`<article class="builder-card${item.author_limit_exceeded?' limit-warning':''}${item.issue?' invalid-selection':''}"><div class="builder-image"><img src="${esc(item.thumbnail_url)}" data-open-builder-preview="${index}" title="Open full size" loading="lazy" alt="Media #${item.id}"><a class="icon-btn open-builder-library" data-media-id="${item.id}" href="${libraryHref(item.id)}" target="${libraryTarget()}" rel="noopener" title="Open in Library" aria-label="Open in Library"><i data-lucide="images"></i></a>${item.author_limit_exceeded?'<span class="limit-icon" title="Author item limit exceeded"><i data-lucide="triangle-alert"></i></span>':''}<button class="icon-btn swap-builder-item" data-index="${index}" title="Replace"><i data-lucide="refresh-cw"></i></button></div><div><strong>${esc(item.author||'Unknown author')}</strong><small title="${item.usage_count} collection${item.usage_count===1?'':'s'} · ${item.last_used_at?esc(formatDateTime(item.last_used_at)):'never used'}">${item.usage_count}× · ${item.last_used_at?esc(formatDateTime(item.last_used_at)):'never used'}</small>${item.issue?`<p class="selection-issue">${esc(item.issue)}</p>`:''}</div></article>`).join('')||'<div class="empty">No matching images</div>';
     input('builderStatus').textContent=!selectionRulesMatch(draft)?'Rules changed — Generate a new selection before saving':preview.can_save?'Selection is ready to save':preview.items.some(item=>item.issue)?'Review the highlighted files; your selection has not been replaced':'Not enough matching images';
     root.querySelectorAll('[data-open-builder-preview]').forEach(node=>node.onclick=()=>{
       const item=preview.items[Number(node.dataset.openBuilderPreview)];
