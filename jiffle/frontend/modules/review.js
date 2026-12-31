@@ -1,19 +1,30 @@
 // Review queue view and actions.
-async function showReview() {
-  const epoch=renderEpoch;
+import {api} from '../api.js';
+import {libraryHref} from '../ui_state.js';
+import {libraryTarget} from './core.js';
+import {toast} from './diagnostics.js';
+import {runJob} from './jobs.js';
+import {esc, icons, REVIEW_FILTERS, REVIEW_PAGE_SIZES, reviewPrefs, saveReviewPrefs} from './preferences.js';
+import {openMediaLightbox, openReviewSearchLog, reviewCardHtml, reviewReasonLabel, warnIfReviewSearchApiIsOutdated} from './review-helpers.js';
+import {appState, saveViewState} from './state.js';
+import {setHeader} from './ui-helpers.js';
+
+// Review queue view and actions.
+export async function showReview() {
+  const epoch=appState.renderEpoch;
   const prefs = reviewPrefs();
   const filter = prefs.filter;
   // ``reviewOffset`` is owned by navigate() and the pager buttons. Reading it back
   // from the saved view state on every render reset the pager to page one.
   const loadPage = offset => api(`/api/v1/review-items?limit=${prefs.pageSize}&offset=${offset}&filter=${encodeURIComponent(filter)}`);
-  let data = await loadPage(reviewOffset);
-  if(epoch!==renderEpoch)return;
-  if (!data.items.length && data.page.total > 0 && reviewOffset > 0) {
+  let data = await loadPage(appState.reviewOffset);
+  if(epoch!==appState.renderEpoch)return;
+  if (!data.items.length && data.page.total > 0 && appState.reviewOffset > 0) {
     // The last page can become empty after items are resolved; step back to the new last page.
-    reviewOffset = Math.max(0, (Math.ceil(data.page.total / prefs.pageSize) - 1) * prefs.pageSize);
-    data = await loadPage(reviewOffset);
+    appState.reviewOffset = Math.max(0, (Math.ceil(data.page.total / prefs.pageSize) - 1) * prefs.pageSize);
+    data = await loadPage(appState.reviewOffset);
   }
-  saveViewState('review', {offset: reviewOffset, filter});
+  saveViewState('review', {offset: appState.reviewOffset, filter});
   setHeader('Review', '',
     '<button id="reviewSelectAll" class="btn" type="button"><i data-lucide="check-square"></i>Select all on screen</button>' +
     '<button id="reviewRejectSelected" class="btn danger" type="button" disabled><i data-lucide="trash-2"></i>Reject selected</button>' +
@@ -26,17 +37,17 @@ async function showReview() {
   const filters = REVIEW_FILTERS.map(option => `<button type="button" class="btn review-filter${option.value === filter ? ' primary' : ''}" data-review-filter="${option.value}">${esc(option.label)}${filterCounts[option.value] != null ? ` (${filterCounts[option.value]})` : ''}</button>`).join('');
   const summary = Object.entries(data.page.by_reason || {}).map(([reason, count]) => `<span class="badge">${esc(reviewReasonLabel(reason))}: ${count}</span>`).join('');
   const emptyText = filter === 'all' ? 'Nothing needs review' : 'No cards in this category';
-  workspace.innerHTML = `<div class="page review-page"><div class="review-toolbar"><div class="review-filters" role="group" aria-label="Review category">${filters}</div>${summary ? `<div class="review-summary">${summary}</div>` : ''}<label class="toolbar-count" title="Items per page"><span>Per page</span><select id="reviewPageSize" class="control">${REVIEW_PAGE_SIZES.map(size => `<option value="${size}" ${size === prefs.pageSize ? 'selected' : ''}>${size}</option>`).join('')}</select></label></div><div class="gallery review-gallery">${items.length ? items.map(reviewCardHtml).join('') : `<div class="empty">${emptyText}</div>`}</div><div id="reviewPager" class="pager"></div></div>`;
-  const from = data.page.total ? reviewOffset + 1 : 0;
-  const to = Math.min(reviewOffset + items.length, data.page.total);
-  document.querySelector('#reviewPager').innerHTML = `<span class="page-range">${from}-${to} of ${data.page.total}</span><button class="btn" id="reviewPrev" ${reviewOffset === 0 ? 'disabled' : ''}><i data-lucide="chevron-left"></i>Previous</button><button class="btn" id="reviewNext" ${reviewOffset + prefs.pageSize >= data.page.total ? 'disabled' : ''}>Next<i data-lucide="chevron-right"></i></button>`;
-  document.querySelector('#reviewPageSize').onchange = event => { saveReviewPrefs({pageSize:Number(event.target.value)}); reviewOffset = 0; showReview(); };
-  document.querySelectorAll('[data-review-filter]').forEach(node => node.onclick = () => { if (node.dataset.reviewFilter === filter) return; saveReviewPrefs({filter:node.dataset.reviewFilter}); reviewOffset = 0; showReview(); });
-  document.querySelector('#reviewPrev').onclick = () => { reviewOffset = Math.max(0, reviewOffset - prefs.pageSize); showReview(); };
-  document.querySelector('#reviewNext').onclick = () => { reviewOffset += prefs.pageSize; showReview(); };
+  appState.workspace.innerHTML = `<div class="page review-page"><div class="review-toolbar"><div class="review-filters" role="group" aria-label="Review category">${filters}</div>${summary ? `<div class="review-summary">${summary}</div>` : ''}<label class="toolbar-count" title="Items per page"><span>Per page</span><select id="reviewPageSize" class="control">${REVIEW_PAGE_SIZES.map(size => `<option value="${size}" ${size === prefs.pageSize ? 'selected' : ''}>${size}</option>`).join('')}</select></label></div><div class="gallery review-gallery">${items.length ? items.map(reviewCardHtml).join('') : `<div class="empty">${emptyText}</div>`}</div><div id="reviewPager" class="pager"></div></div>`;
+  const from = data.page.total ? appState.reviewOffset + 1 : 0;
+  const to = Math.min(appState.reviewOffset + items.length, data.page.total);
+  document.querySelector('#reviewPager').innerHTML = `<span class="page-range">${from}-${to} of ${data.page.total}</span><button class="btn" id="reviewPrev" ${appState.reviewOffset === 0 ? 'disabled' : ''}><i data-lucide="chevron-left"></i>Previous</button><button class="btn" id="reviewNext" ${appState.reviewOffset + prefs.pageSize >= data.page.total ? 'disabled' : ''}>Next<i data-lucide="chevron-right"></i></button>`;
+  document.querySelector('#reviewPageSize').onchange = event => { saveReviewPrefs({pageSize:Number(event.target.value)}); appState.reviewOffset = 0; showReview(); };
+  document.querySelectorAll('[data-review-filter]').forEach(node => node.onclick = () => { if (node.dataset.reviewFilter === filter) return; saveReviewPrefs({filter:node.dataset.reviewFilter}); appState.reviewOffset = 0; showReview(); });
+  document.querySelector('#reviewPrev').onclick = () => { appState.reviewOffset = Math.max(0, appState.reviewOffset - prefs.pageSize); showReview(); };
+  document.querySelector('#reviewNext').onclick = () => { appState.reviewOffset += prefs.pageSize; showReview(); };
   const updateSelectionUi = () => {
-    document.querySelectorAll('[data-review-select]').forEach(node => node.checked = reviewSelection.has(Number(node.dataset.reviewSelect)));
-    const selectedCount = candidateIds.filter(id => reviewSelection.has(id)).length;
+    document.querySelectorAll('[data-review-select]').forEach(node => node.checked = appState.reviewSelection.has(Number(node.dataset.reviewSelect)));
+    const selectedCount = candidateIds.filter(id => appState.reviewSelection.has(id)).length;
     const rejectSelected = document.querySelector('#reviewRejectSelected');
     if (rejectSelected) {
       rejectSelected.disabled = selectedCount === 0;
@@ -44,24 +55,24 @@ async function showReview() {
     }
     const recheck = document.querySelector('#reviewRecheck');
     if (recheck) {
-      const busy = reviewSearching || reviewSearchQueue.length > 0;
+      const busy = appState.reviewSearching || appState.reviewSearchQueue.length > 0;
       recheck.disabled = busy || selectedCount === 0;
       recheck.innerHTML = busy
-        ? `<i data-lucide="refresh-cw" class="spin"></i>${reviewSearchQueue.length ? `Queued (${reviewSearchQueue.length})` : 'Rechecking...'}`
+        ? `<i data-lucide="refresh-cw" class="spin"></i>${appState.reviewSearchQueue.length ? `Queued (${appState.reviewSearchQueue.length})` : 'Rechecking...'}`
         : `<i data-lucide="refresh-cw"></i>Recheck selected${selectedCount ? ` (${selectedCount})` : ''}`;
     }
     const selectAll = document.querySelector('#reviewSelectAll');
     if (selectAll) {
-      const allSelected = candidateIds.length > 0 && candidateIds.every(id => reviewSelection.has(id));
+      const allSelected = candidateIds.length > 0 && candidateIds.every(id => appState.reviewSelection.has(id));
       selectAll.classList.toggle('active', allSelected);
       selectAll.innerHTML = `<i data-lucide="check-square"></i>${allSelected ? 'Clear selection' : 'Select all on screen'}`;
     }
     icons();
   };
-  document.querySelectorAll('[data-review-select]').forEach(node => node.onchange = event => { const id = Number(node.dataset.reviewSelect); if (event.target.checked) reviewSelection.add(id); else reviewSelection.delete(id); updateSelectionUi(); });
-  document.querySelector('#reviewSelectAll').onclick = () => { const allSelected = candidateIds.length > 0 && candidateIds.every(id => reviewSelection.has(id)); candidateIds.forEach(id => { if (allSelected) reviewSelection.delete(id); else reviewSelection.add(id); }); updateSelectionUi(); };
+  document.querySelectorAll('[data-review-select]').forEach(node => node.onchange = event => { const id = Number(node.dataset.reviewSelect); if (event.target.checked) appState.reviewSelection.add(id); else appState.reviewSelection.delete(id); updateSelectionUi(); });
+  document.querySelector('#reviewSelectAll').onclick = () => { const allSelected = candidateIds.length > 0 && candidateIds.every(id => appState.reviewSelection.has(id)); candidateIds.forEach(id => { if (allSelected) appState.reviewSelection.delete(id); else appState.reviewSelection.add(id); }); updateSelectionUi(); };
   document.querySelector('#reviewRejectSelected').onclick = async () => {
-    const selectedIds = candidateIds.filter(id => reviewSelection.has(id));
+    const selectedIds = candidateIds.filter(id => appState.reviewSelection.has(id));
     const selectedCount = selectedIds.length;
     if (!selectedCount || !confirm(`Reject ${selectedCount} selected item(s)?`)) return;
     const rejectBtn = document.querySelector('#reviewRejectSelected');
@@ -69,29 +80,29 @@ async function showReview() {
     let rejected = 0;
     try {
       for (const id of selectedIds) {
-        if (reviewAccepting.has(id)) continue;
-        reviewAccepting.add(id);
+        if (appState.reviewAccepting.has(id)) continue;
+        appState.reviewAccepting.add(id);
         applyAcceptStates();
         try {
           await api(`/api/v1/review-items/${id}/reject`, {method:'POST'});
-          reviewSelection.delete(id);
+          appState.reviewSelection.delete(id);
           rejected += 1;
         } finally {
-          reviewAccepting.delete(id);
+          appState.reviewAccepting.delete(id);
         }
       }
       applyAcceptStates();
       toast(`Rejected ${rejected} item${rejected === 1 ? '' : 's'}`);
-      await refreshCounts();
+      await appState.refreshCounts();
       showReview();
     } catch (error) {
       applyAcceptStates();
       toast(error.message, true);
-      await refreshCounts().catch(() => {});
+      await appState.refreshCounts().catch(() => {});
       showReview();
     }
   };
-  document.querySelector('#reviewRecheck').onclick = () => recheckReviewItems([...reviewSelection]);
+  document.querySelector('#reviewRecheck').onclick = () => recheckReviewItems([...appState.reviewSelection]);
   document.querySelectorAll('[data-review-reject]').forEach(node => node.onclick = () => reviewAction(Number(node.dataset.reviewReject), 'reject'));
   document.querySelectorAll('[data-review-reimport]').forEach(node => node.onclick = () => recheckReviewItems([Number(node.dataset.reviewReimport)]));
   document.querySelectorAll('[data-review-log]').forEach(node => node.onclick = () => openReviewSearchLog(Number(node.dataset.reviewLog), `Search results · review #${node.dataset.reviewLog}`));
@@ -130,17 +141,17 @@ async function showReview() {
       img.remove();
     };
   });
-  meta.textContent = `${data.page.total} awaiting review`;
-  updateSelectionUi(); applySearchStates(); applyAcceptStates(); await refreshCounts();
+  appState.meta.textContent = `${data.page.total} awaiting review`;
+  updateSelectionUi(); applySearchStates(); applyAcceptStates(); await appState.refreshCounts();
 }
 
 // A recheck that is running or waiting in the queue gets a visible state and a
 // locked button, so one card can never start the same search twice.
-function applySearchStates() {
+export function applySearchStates() {
   document.querySelectorAll('.review-card[data-review-id]').forEach(card => {
     const id = Number(card.dataset.reviewId);
-    const active = reviewSearchActive.has(id);
-    const queued = !active && reviewSearchQueue.includes(id);
+    const active = appState.reviewSearchActive.has(id);
+    const queued = !active && appState.reviewSearchQueue.includes(id);
     card.classList.toggle('review-card-searching', active);
     card.classList.toggle('review-card-queued', queued);
     const button = card.querySelector('[data-review-reimport]');
@@ -152,10 +163,10 @@ function applySearchStates() {
   const bulk = document.querySelector('#reviewRecheck');
   if (bulk) {
     const selectedCount = document.querySelectorAll('[data-review-select]:checked').length;
-    const busy = reviewSearching || reviewSearchQueue.length > 0;
+    const busy = appState.reviewSearching || appState.reviewSearchQueue.length > 0;
     bulk.disabled = busy || selectedCount === 0;
     bulk.innerHTML = busy
-      ? `<i data-lucide="refresh-cw" class="spin"></i>${reviewSearchQueue.length ? `Queued (${reviewSearchQueue.length})` : 'Rechecking...'}`
+      ? `<i data-lucide="refresh-cw" class="spin"></i>${appState.reviewSearchQueue.length ? `Queued (${appState.reviewSearchQueue.length})` : 'Rechecking...'}`
       : `<i data-lucide="refresh-cw"></i>Recheck selected${selectedCount ? ` (${selectedCount})` : ''}`;
   }
   const rejectBulk = document.querySelector('#reviewRejectSelected');
@@ -170,10 +181,10 @@ function applySearchStates() {
 // Accepting a source can download/encode for a few seconds.  Every card that
 // is being applied gets a busy badge and locked controls, and the open
 // comparison view shows the same progress instead of looking frozen.
-function applyAcceptStates() {
+export function applyAcceptStates() {
   document.querySelectorAll('.review-card[data-review-id]').forEach(card => {
     const id = Number(card.dataset.reviewId);
-    const accepting = reviewAccepting.has(id);
+    const accepting = appState.reviewAccepting.has(id);
     card.classList.toggle('review-card-accepting', accepting);
     card.querySelectorAll('button').forEach(button => { button.disabled = accepting; });
     const preview = card.querySelector('.review-card-preview');
@@ -191,7 +202,7 @@ function applyAcceptStates() {
   });
   const lightbox = document.querySelector('.media-lightbox');
   if (!lightbox) return;
-  const busy = reviewAccepting.size > 0;
+  const busy = appState.reviewAccepting.size > 0;
   lightbox.querySelectorAll('.use-lightbox-candidate, .accept-lightbox-item, .manual-lightbox-source, .reject-lightbox-item').forEach(button => {
     button.disabled = busy;
   });
@@ -200,14 +211,14 @@ function applyAcceptStates() {
   icons();
 }
 
-function rememberLocalSearches(ids, result) {
+export function rememberLocalSearches(ids, result) {
   // Keep the card locked for this session even if the API response did not
   // carry the search summary (for example right after an app update).
   const items = Array.isArray(result.items) ? result.items : [];
   ids.forEach(id => {
     const entry = items.find(item => Number(item.review_item_id) === Number(id)) || {};
-    const previous = reviewLocalSearches.get(Number(id)) || {count: 0};
-    reviewLocalSearches.set(Number(id), {
+    const previous = appState.reviewLocalSearches.get(Number(id)) || {count: 0};
+    appState.reviewLocalSearches.set(Number(id), {
       count: Number(previous.count || 0) + 1,
       last_outcome: entry.status || 'unavailable',
       last_message: entry.message || null,
@@ -221,33 +232,33 @@ function rememberLocalSearches(ids, result) {
   });
 }
 
-function recheckReviewItems(ids) {
+export function recheckReviewItems(ids) {
   const unique = [...new Set(ids.map(Number).filter(id => id > 0))]
-    .filter(id => !reviewSearchActive.has(id) && !reviewSearchQueue.includes(id));
+    .filter(id => !appState.reviewSearchActive.has(id) && !appState.reviewSearchQueue.includes(id));
   if (!unique.length) {
     toast(ids.some(id => Number(id) > 0) ? 'This card is already being searched' : 'Select at least one item', true);
     return;
   }
-  const queuedBehind = reviewSearching || reviewSearchQueue.length > 0;
-  reviewSearchQueue.push(...unique);
-  unique.forEach(id => reviewSelection.delete(id));
+  const queuedBehind = appState.reviewSearching || appState.reviewSearchQueue.length > 0;
+  appState.reviewSearchQueue.push(...unique);
+  unique.forEach(id => appState.reviewSelection.delete(id));
   document.querySelectorAll('[data-review-select]').forEach(node => {
-    node.checked = reviewSelection.has(Number(node.dataset.reviewSelect));
+    node.checked = appState.reviewSelection.has(Number(node.dataset.reviewSelect));
   });
-  if (queuedBehind) toast(`Added to the search queue (${reviewSearchQueue.length})`);
+  if (queuedBehind) toast(`Added to the search queue (${appState.reviewSearchQueue.length})`);
   else if (unique.length > 1) toast(`Searching ${unique.length} cards`);
   applySearchStates();
   drainReviewSearchQueue();
 }
 
-async function drainReviewSearchQueue() {
-  if (reviewSearching) return;
-  reviewSearching = true;
+export async function drainReviewSearchQueue() {
+  if (appState.reviewSearching) return;
+  appState.reviewSearching = true;
   applySearchStates();
   try {
-    while (reviewSearchQueue.length) {
-      const batch = [...new Set(reviewSearchQueue.splice(0, reviewSearchQueue.length))];
-      reviewSearchActive = new Set(batch);
+    while (appState.reviewSearchQueue.length) {
+      const batch = [...new Set(appState.reviewSearchQueue.splice(0, appState.reviewSearchQueue.length))];
+      appState.reviewSearchActive = new Set(batch);
       applySearchStates();
       let result = {};
       try {
@@ -260,48 +271,48 @@ async function drainReviewSearchQueue() {
         toast(error.message, true);
       }
       rememberLocalSearches(batch, result);
-      reviewSearchActive = new Set();
-      await refreshCounts().catch(() => {});
-      if (currentView === 'review') await showReview();
+      appState.reviewSearchActive = new Set();
+      await appState.refreshCounts().catch(() => {});
+      if (appState.currentView === 'review') await showReview();
       applySearchStates();
     }
   } catch (error) {
     toast(error.message, true);
   } finally {
-    reviewSearching = false;
-    reviewSearchActive = new Set();
+    appState.reviewSearching = false;
+    appState.reviewSearchActive = new Set();
     applySearchStates();
   }
 }
 
-async function reviewAction(id, action) {
+export async function reviewAction(id, action) {
   id = Number(id);
-  if (reviewAccepting.has(id)) return;
-  reviewAccepting.add(id);
+  if (appState.reviewAccepting.has(id)) return;
+  appState.reviewAccepting.add(id);
   applyAcceptStates();
   try {
     await api(`/api/v1/review-items/${id}/${action}`,{method:'POST'});
-    reviewSelection.delete(id);
+    appState.reviewSelection.delete(id);
     toast(action === 'accept' ? 'File accepted' : 'File rejected');
-    await refreshCounts();
+    await appState.refreshCounts();
     showReview();
   } catch (error) {
     toast(error.message,true);
   } finally {
-    reviewAccepting.delete(id);
+    appState.reviewAccepting.delete(id);
     applyAcceptStates();
   }
 }
 
-function openMediaInLibrary(mediaId) {
-  selectedMedia=null;
-  librarySearch=`id:${mediaId}`;
-  libraryOffset=0;
-  saveViewState('library',{search:librarySearch,offset:0,mediaType:'',selectedMediaId:mediaId,scrollTop:0});
-  navigate('library');
+export function openMediaInLibrary(mediaId) {
+  appState.selectedMedia=null;
+  appState.librarySearch=`id:${mediaId}`;
+  appState.libraryOffset=0;
+  saveViewState('library',{search:appState.librarySearch,offset:0,mediaType:'',selectedMediaId:mediaId,scrollTop:0});
+  appState.navigate('library');
 }
 
-function duplicateSideHtml(side, other) {
+export function duplicateSideHtml(side, other) {
   const sidePixels = (side.width && side.height) ? (side.width * side.height) : 0;
   const otherPixels = (other.width && other.height) ? (other.width * other.height) : 0;
   const badges = [];
@@ -311,6 +322,6 @@ function duplicateSideHtml(side, other) {
   if ((side.file_size || 0) > (other.file_size || 0)) {
     badges.push('<span class="badge">Larger file</span>');
   }
-  return `<figure class="duplicate-side"><img src="${esc(side.thumbnail_url)}" alt="Media #${side.id}" data-open-duplicate="${esc(side.content_url)}" data-duplicate-type="${esc(side.type || 'image')}" data-duplicate-title="Media #${side.id}" title="Open full size"><figcaption class="duplicate-meta"><div class="duplicate-meta-info"><strong>Media #${side.id}</strong>${side.author ? `<span class="duplicate-author">${esc(side.author)}</span>` : ''}<small>${side.width || '?'}×${side.height || '?'} · ${formatBytes(side.file_size)}</small>${badges.length ? `<div class="duplicate-badges">${badges.join('')}</div>` : ''}</div><a class="icon-btn open-duplicate-library" href="${libraryHref(side.id)}" target="${libraryTarget()}" rel="noopener" title="Open in Library" aria-label="Open in Library"><i data-lucide="images"></i></a></figcaption></figure>`;
+  return `<figure class="duplicate-side"><img src="${esc(side.thumbnail_url)}" alt="Media #${side.id}" data-open-duplicate="${esc(side.content_url)}" data-duplicate-type="${esc(side.type || 'image')}" data-duplicate-title="Media #${side.id}" title="Open full size"><figcaption class="duplicate-meta"><div class="duplicate-meta-info"><strong>Media #${side.id}</strong>${side.author ? `<span class="duplicate-author">${esc(side.author)}</span>` : ''}<small>${side.width || '?'}×${side.height || '?'} · ${appState.formatBytes(side.file_size)}</small>${badges.length ? `<div class="duplicate-badges">${badges.join('')}</div>` : ''}</div><a class="icon-btn open-duplicate-library" href="${libraryHref(side.id)}" target="${libraryTarget()}" rel="noopener" title="Open in Library" aria-label="Open in Library"><i data-lucide="images"></i></a></figcaption></figure>`;
 }
 

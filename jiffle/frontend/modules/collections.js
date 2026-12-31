@@ -1,13 +1,28 @@
 // Collections list, saved collection view, and builder.
-async function showCollections() {
+import {api} from '../api.js';
+import {parseLibrarySearch} from '../library_search.js';
+import {formatDateTime} from '../time.js';
+import {libraryHref, selectionRulesMatch} from '../ui_state.js';
+import {applyCollectionExportStates, exportCollection} from './collection-export.js';
+import {libraryLinkClick, libraryTarget, loadShelvesCatalog} from './core.js';
+import {copyTextToClipboard, toast} from './diagnostics.js';
+import {MEDIA_TYPE_MODES} from './library.js';
+import {button, esc, icons, safeHref} from './preferences.js';
+import {openMediaLightbox} from './review-helpers.js';
+import {attachSearchAutocomplete} from './search.js';
+import {appState, saveViewState, viewState} from './state.js';
+import {bindSearchBackdrop, renderSearchBackdrop, setHeader} from './ui-helpers.js';
+
+// Collections list, saved collection view, and builder.
+export async function showCollections() {
   const collectionState=viewState('collections');
   if(collectionState.screen==='builder')return showCollectionBuilder();
   if(collectionState.screen==='detail'&&collectionState.collectionId)return showSavedCollection(collectionState.collectionId);
-  const epoch=renderEpoch;
+  const epoch=appState.renderEpoch;
   setHeader('Collections','',button('Create','plus','primary'));
-  actions.querySelector('button').onclick = () => navigate('collections?screen=builder');
+  appState.actions.querySelector('button').onclick = () => appState.navigate('collections?screen=builder');
   const data = await api('/api/v1/collections');
-  if(epoch!==renderEpoch)return;
+  if(epoch!==appState.renderEpoch)return;
   data.items.sort((left, right) => {
     const byDate = String(right.created_at || '').localeCompare(String(left.created_at || ''));
     return byDate || Number(right.id) - Number(left.id);
@@ -39,7 +54,7 @@ async function showCollections() {
     document.querySelector('#collectionPrev').onclick=()=>{page--;render()}; document.querySelector('#collectionNext').onclick=()=>{page++;render()};
     bindCollectionActions(); applyCollectionExportStates();
   };
-  workspace.innerHTML = `<div class="page"><div class="collection-toolbar"><input id="collectionSearch" class="control" placeholder="Search by name"><select id="collectionPageSize" class="control"><option value="10">10 per page</option><option value="20">20 per page</option><option value="50">50 per page</option></select><select id="collectionView" class="control"><option value="list">List</option><option value="cards">Smart cards</option></select></div><div id="collectionResults" class="item-list"></div><div id="collectionPager" class="collection-pager"></div></div>`;
+  appState.workspace.innerHTML = `<div class="page"><div class="collection-toolbar"><input id="collectionSearch" class="control" placeholder="Search by name"><select id="collectionPageSize" class="control"><option value="10">10 per page</option><option value="20">20 per page</option><option value="50">50 per page</option></select><select id="collectionView" class="control"><option value="list">List</option><option value="cards">Smart cards</option></select></div><div id="collectionResults" class="item-list"></div><div id="collectionPager" class="collection-pager"></div></div>`;
   document.querySelector('#collectionSearch').value=collectionState.search || ''; document.querySelector('#collectionPageSize').value=String(prefs.pageSize); document.querySelector('#collectionView').value=prefs.view;
   document.querySelector('#collectionSearch').oninput=()=>{page=1;render()}; document.querySelector('#collectionPageSize').onchange=event=>{prefs.pageSize=Number(event.target.value);try{localStorage.setItem('jiffle.collection-prefs',JSON.stringify(prefs));}catch{}page=1;render()}; document.querySelector('#collectionView').onchange=event=>{prefs.view=event.target.value;try{localStorage.setItem('jiffle.collection-prefs',JSON.stringify(prefs));}catch{}render()};
   await render();
@@ -49,41 +64,41 @@ async function showCollections() {
       if(!confirm('Delete this collection? Library files are kept.'))return;
       try {
         await api(`/api/v1/collections/${node.dataset.id}`,{method:'DELETE'});
-        if(currentView==='collections')await showCollections();
+        if(appState.currentView==='collections')await showCollections();
       } catch (error) {
         toast(error.message, true);
       }
     });
-    document.querySelectorAll('.open').forEach(node=>node.onclick=()=>navigate(`collections?id=${node.dataset.id}`));
+    document.querySelectorAll('.open').forEach(node=>node.onclick=()=>appState.navigate(`collections?id=${node.dataset.id}`));
   }
 }
 
-const collectionSourceUrl = item => item.file_source_url || item.source_url || '';
-async function copyCollectionSources(collection) {
+export const collectionSourceUrl = item => item.file_source_url || item.source_url || '';
+export async function copyCollectionSources(collection) {
   const links = collection.items.map(collectionSourceUrl);
   if(!links.some(Boolean)){toast('No source links are available.',true);return;}
   try{await copyTextToClipboard(links.join('\n'));toast(`Copied ${links.filter(Boolean).length} source links`);}catch(error){toast(error.message,true);}
 }
-async function showSavedCollection(id) {
-  const epoch=renderEpoch;
+export async function showSavedCollection(id) {
+  const epoch=appState.renderEpoch;
   const c=await api(`/api/v1/collections/${id}`);
-  if(epoch!==renderEpoch)return;
+  if(epoch!==appState.renderEpoch)return;
   setHeader('Collections');
   const collectionMedia=item=>`<figure class="collection-media">${item.media_type==='video'?`<video class="collection-preview" src="${esc(item.content_url)}" poster="${esc(item.thumbnail_url)}" controls preload="metadata"></video>`:`<a class="collection-preview-link" data-media-id="${item.id}" href="${esc(item.content_url)}" target="_blank" rel="noopener"><img class="collection-preview" src="${esc(item.thumbnail_url)}" loading="lazy" alt=""></a>`}<figcaption>${item.source_url?`<a href="${safeHref(item.source_url)}" target="_blank" rel="noopener">Source</a>`:'<span>Unknown source</span>'}<a class="icon-btn collection-library" data-media-id="${item.id}" href="${libraryHref(item.id)}" target="${libraryTarget()}" rel="noopener" title="Open in Library" aria-label="Open in Library"><i data-lucide="images"></i></a></figcaption></figure>`;
-  workspace.innerHTML=`<div class="page collection-page"><div class="page-head"><button class="btn" id="backCollections"><i data-lucide="chevron-left"></i>Collections</button><h2>${esc(c.name)}</h2><span class="badge">${c.items.length}</span><button id="exportSavedCollection" data-id="${c.id}" type="button" class="btn"><i data-lucide="download"></i>Export</button><button class="btn archive" data-id="${c.id}" title="Download ZIP"><i data-lucide="file-archive"></i>ZIP</button><button id="copyCollectionSources" class="icon-btn" title="Copy image source links" aria-label="Copy image source links"><i data-lucide="copy"></i></button><button id="reuseCollectionRules" type="button" class="btn" title="Open these rules as a new draft in Collection Builder"><i data-lucide="wand-sparkles"></i>Use rules</button><button id="deleteSavedCollection" type="button" class="icon-btn danger" title="Delete"><i data-lucide="trash-2"></i></button></div><div class="collection-meta"><span>Created: ${esc(formatDateTime(c.created_at))}</span>${c.preset_name?`<span>Preset: ${esc(c.preset_name)}</span>`:''}<span>Rules: ${esc(c.preset_query||(c.included_tags||[]).join(' '))}</span><form id="jiggieForm"><label for="jiggieUrl">URL Jiggie</label><div class="jiggie-control"><input id="jiggieUrl" class="control" type="url" value="${esc(c.jiggie_url||'')}" placeholder="https://jiggie.fun/..."><button class="btn primary"><i data-lucide="save"></i>Save</button>${c.jiggie_url?`<a class="icon-btn" href="${safeHref(c.jiggie_url)}" target="_blank" rel="noopener" title="Open Jiggie"><i data-lucide="external-link"></i></a>`:''}</div></form></div><div class="collection-gallery">${c.items.map(collectionMedia).join('')}</div></div>`;
-  document.querySelector('#backCollections').onclick=()=>navigate('collections?screen=list');
+  appState.workspace.innerHTML=`<div class="page collection-page"><div class="page-head"><button class="btn" id="backCollections"><i data-lucide="chevron-left"></i>Collections</button><h2>${esc(c.name)}</h2><span class="badge">${c.items.length}</span><button id="exportSavedCollection" data-id="${c.id}" type="button" class="btn"><i data-lucide="download"></i>Export</button><button class="btn archive" data-id="${c.id}" title="Download ZIP"><i data-lucide="file-archive"></i>ZIP</button><button id="copyCollectionSources" class="icon-btn" title="Copy image source links" aria-label="Copy image source links"><i data-lucide="copy"></i></button><button id="reuseCollectionRules" type="button" class="btn" title="Open these rules as a new draft in Collection Builder"><i data-lucide="wand-sparkles"></i>Use rules</button><button id="deleteSavedCollection" type="button" class="icon-btn danger" title="Delete"><i data-lucide="trash-2"></i></button></div><div class="collection-meta"><span>Created: ${esc(formatDateTime(c.created_at))}</span>${c.preset_name?`<span>Preset: ${esc(c.preset_name)}</span>`:''}<span>Rules: ${esc(c.preset_query||(c.included_tags||[]).join(' '))}</span><form id="jiggieForm"><label for="jiggieUrl">URL Jiggie</label><div class="jiggie-control"><input id="jiggieUrl" class="control" type="url" value="${esc(c.jiggie_url||'')}" placeholder="https://jiggie.fun/..."><button class="btn primary"><i data-lucide="save"></i>Save</button>${c.jiggie_url?`<a class="icon-btn" href="${safeHref(c.jiggie_url)}" target="_blank" rel="noopener" title="Open Jiggie"><i data-lucide="external-link"></i></a>`:''}</div></form></div><div class="collection-gallery">${c.items.map(collectionMedia).join('')}</div></div>`;
+  document.querySelector('#backCollections').onclick=()=>appState.navigate('collections?screen=list');
   document.querySelector('#exportSavedCollection').onclick=()=>exportCollection(c.id);
   document.querySelector('#copyCollectionSources').onclick=()=>copyCollectionSources(c);
   document.querySelector('#reuseCollectionRules').onclick=()=>{
     saveViewState('collections',{screen:'builder',draft:{id:`${Date.now()}-${Math.random()}`,name:'',query:c.preset_query||(c.included_tags||[]).join(' '),requested_count:Number(c.requested_count||c.items.length||10),preset_id:c.preset_id||null,preset_name:c.preset_name||'',preview:null,rejectedIds:[]}});
-    navigate('collections?screen=builder');
+    appState.navigate('collections?screen=builder');
   };
   document.querySelector('#deleteSavedCollection').onclick=async()=>{
     if(!confirm('Delete this collection? Library files are kept.'))return;
     try{
       await api(`/api/v1/collections/${c.id}`,{method:'DELETE'});
       toast('Collection deleted');
-      navigate('collections?screen=list');
+      appState.navigate('collections?screen=list');
     }catch(error){
       toast(error.message,true);
     }
@@ -101,17 +116,17 @@ async function showSavedCollection(id) {
   applyCollectionExportStates();
 }
 
-async function showCollectionBuilder() {
-  const epoch=renderEpoch;
+export async function showCollectionBuilder() {
+  const epoch=appState.renderEpoch;
   setHeader('Collection builder','Draft saved in this tab',button('New draft','file-plus'));
   const [presets]=await Promise.all([api('/api/v1/collection-presets'), loadShelvesCatalog()]);
-  if(epoch!==renderEpoch)return;
+  if(epoch!==appState.renderEpoch)return;
   let draft=viewState('collections').draft || {id:`${Date.now()}-${Math.random()}`,name:'',query:'',requested_count:10,preset_id:null,preset_name:'',preview:null,rejectedIds:[]};
   saveViewState('collections',{screen:'builder',draft});
   let preview=draft.preview;
   let rejectedIds=[...(draft.rejectedIds||[])];
   let operation=0;
-  workspace.innerHTML = `<div class="page collection-builder"><section class="panel"><div class="panel-head"><i data-lucide="wand-sparkles"></i>Selection rules</div><div class="panel-body builder-fields"><div class="form-row"><label>Preset</label><select id="builderPreset" class="control"><option value="">No preset</option>${presets.items.map(item => `<option value="${item.id}">${esc(item.name)}</option>`).join('')}</select></div><div class="form-row"><label>Preset name</label><input id="builderPresetName" class="control" maxlength="120" placeholder="Name for a new preset"></div><div class="form-row"><label>Collection name</label><input id="builderName" class="control" maxlength="120"></div><div class="form-row"><label>Count</label><input id="builderCount" class="control" type="number" min="1" max="1000" value="10"></div><div class="form-row builder-search"><label>Search</label><div class="search-wrap has-leading-single"><button id="builderMediaTypeBtn" type="button" class="search-inline-btn" title="Media type: All media"><i data-lucide="layers"></i></button><div id="builderMediaTypeMenu" class="search-popover-menu media-type-popover" hidden>${MEDIA_TYPE_MODES.map(mode => `<button type="button" class="search-popover-item" data-media-type-value="${mode.value}"><span class="popover-item-label"><i data-lucide="${mode.icon}"></i><span>${esc(mode.label)}</span></span></button>`).join('')}</div><div id="builderQueryBackdrop" class="search-backdrop" aria-hidden="true"></div><input id="builderQuery" class="control search has-backdrop" placeholder="portrait blue_eyes -comic author:artist shelf:pinup" autocomplete="off" spellcheck="false"><div id="builderQuerySuggest" class="tag-suggest" hidden></div></div></div><div class="builder-actions"><button id="savePreset" class="btn"><i data-lucide="bookmark-plus"></i>Save preset</button><button id="deletePreset" class="icon-btn danger" title="Delete selected preset"><i data-lucide="trash-2"></i></button><button id="generateCollection" class="btn primary"><i data-lucide="shuffle"></i>Generate</button></div></div></section><div id="builderSummary" class="builder-summary"></div><div id="builderPreview" class="collection-preview-grid"><div class="empty">Enter tags and generate a selection</div></div><div class="builder-savebar"><button id="cancelBuilder" class="btn"><i data-lucide="chevron-left"></i>Collections</button><span id="builderStatus">No collection generated yet</span><button id="commitCollection" class="btn primary" disabled><i data-lucide="save"></i>Save collection</button></div></div>`;
+  appState.workspace.innerHTML = `<div class="page collection-builder"><section class="panel"><div class="panel-head"><i data-lucide="wand-sparkles"></i>Selection rules</div><div class="panel-body builder-fields"><div class="form-row"><label>Preset</label><select id="builderPreset" class="control"><option value="">No preset</option>${presets.items.map(item => `<option value="${item.id}">${esc(item.name)}</option>`).join('')}</select></div><div class="form-row"><label>Preset name</label><input id="builderPresetName" class="control" maxlength="120" placeholder="Name for a new preset"></div><div class="form-row"><label>Collection name</label><input id="builderName" class="control" maxlength="120"></div><div class="form-row"><label>Count</label><input id="builderCount" class="control" type="number" min="1" max="1000" value="10"></div><div class="form-row builder-search"><label>Search</label><div class="search-wrap has-leading-single"><button id="builderMediaTypeBtn" type="button" class="search-inline-btn" title="Media type: All media"><i data-lucide="layers"></i></button><div id="builderMediaTypeMenu" class="search-popover-menu media-type-popover" hidden>${MEDIA_TYPE_MODES.map(mode => `<button type="button" class="search-popover-item" data-media-type-value="${mode.value}"><span class="popover-item-label"><i data-lucide="${mode.icon}"></i><span>${esc(mode.label)}</span></span></button>`).join('')}</div><div id="builderQueryBackdrop" class="search-backdrop" aria-hidden="true"></div><input id="builderQuery" class="control search has-backdrop" placeholder="portrait blue_eyes -comic author:artist shelf:pinup" autocomplete="off" spellcheck="false"><div id="builderQuerySuggest" class="tag-suggest" hidden></div></div></div><div class="builder-actions"><button id="savePreset" class="btn"><i data-lucide="bookmark-plus"></i>Save preset</button><button id="deletePreset" class="icon-btn danger" title="Delete selected preset"><i data-lucide="trash-2"></i></button><button id="generateCollection" class="btn primary"><i data-lucide="shuffle"></i>Generate</button></div></div></section><div id="builderSummary" class="builder-summary"></div><div id="builderPreview" class="collection-preview-grid"><div class="empty">Enter tags and generate a selection</div></div><div class="builder-savebar"><button id="cancelBuilder" class="btn"><i data-lucide="chevron-left"></i>Collections</button><span id="builderStatus">No collection generated yet</span><button id="commitCollection" class="btn primary" disabled><i data-lucide="save"></i>Save collection</button></div></div>`;
   const root=document.querySelector('.collection-builder');
   const input=id=>root.querySelector(`#${id}`);
   input('builderName').value=draft.name||'';
@@ -130,15 +145,15 @@ async function showCollectionBuilder() {
   };
   const saveDraft=()=>updateDraft({...fields(),name:input('builderName').value,preset_id:Number(input('builderPreset').value)||null,preset_name:input('builderPresetName').value});
   const beginRequest=()=>{
-    saveDraft();const token=++collectionRequestSequence;
-    collectionDraftRequests.set(draft.id,token);++operation;return token;
+    saveDraft();const token=++appState.collectionRequestSequence;
+    appState.collectionDraftRequests.set(draft.id,token);++operation;return token;
   };
-  const requestCurrent=token=>viewState('collections').draft?.id===draft.id&&collectionDraftRequests.get(draft.id)===token;
+  const requestCurrent=token=>viewState('collections').draft?.id===draft.id&&appState.collectionDraftRequests.get(draft.id)===token;
   const finishRequest=(token,changes)=>{
     if(!requestCurrent(token))return false;
-    collectionDraftRequests.delete(draft.id);updateDraft(changes);
+    appState.collectionDraftRequests.delete(draft.id);updateDraft(changes);
     if(root.isConnected)renderPreview();
-    else if(currentView==='collections'&&viewState('collections').screen==='builder')showCollectionBuilder();
+    else if(appState.currentView==='collections'&&viewState('collections').screen==='builder')showCollectionBuilder();
     return true;
   };
   const syncBuilderMediaTypeBtn=()=>{
@@ -163,12 +178,12 @@ async function showCollectionBuilder() {
     syncBuilderMediaTypeBtn();
   };
   const renderBuilderChips=renderQueryChips;
-  const canSave=()=>Boolean(!collectionDraftRequests.has(draft.id)&&preview?.can_save&&selectionRulesMatch(draft)&&input('builderName').value.trim());
+  const canSave=()=>Boolean(!appState.collectionDraftRequests.has(draft.id)&&preview?.can_save&&selectionRulesMatch(draft)&&input('builderName').value.trim());
   const renderPreview=()=>{
     if(!root.isConnected)return;
     renderBuilderChips();
     input('commitCollection').disabled=!canSave();
-    input('generateCollection').disabled=collectionDraftRequests.has(draft.id);
+    input('generateCollection').disabled=appState.collectionDraftRequests.has(draft.id);
     if(!preview){input('builderStatus').textContent='No collection generated yet';return;}
     const similar=preview.most_similar_collection?`Similarity ${Math.round(preview.max_similarity*100)}% with "${esc(preview.most_similar_collection.name)}"`:'';
     input('builderSummary').innerHTML=`<span class="badge ${preview.can_save?'good':'warn'}">Available ${preview.available_count}, selected ${preview.items.length} of ${preview.requested_count}</span>${similar?`<span>${similar}</span>`:''}`;
@@ -181,7 +196,7 @@ async function showCollectionBuilder() {
     });
     root.querySelectorAll('.open-builder-library').forEach(node=>node.onclick=libraryLinkClick);
     root.querySelectorAll('.swap-builder-item').forEach(node=>node.onclick=async()=>{
-      if(collectionDraftRequests.has(draft.id))return;
+      if(appState.collectionDraftRequests.has(draft.id))return;
       const index=Number(node.dataset.index),old=preview.items[index],version=beginRequest();
       const requestPreview=preview,requestRejected=[...rejectedIds];
       node.disabled=true;renderPreview();
@@ -265,20 +280,20 @@ async function showCollectionBuilder() {
     try{
       await api('/api/v1/collections',{method:'POST',body:JSON.stringify({name:input('builderName').value.trim(),preset_id:Number(presetSelect().value)||null,...fields(),media_item_ids:preview.items.map(item=>item.id)})});
       if(viewState('collections').draft?.id===draft.id)saveViewState('collections',{draft:null});
-      toast('Collection saved');if(root.isConnected)navigate('collections?screen=list');
+      toast('Collection saved');if(root.isConnected)appState.navigate('collections?screen=list');
     }catch(error){if(root.isConnected){input('builderStatus').textContent=error.message;input('commitCollection').disabled=!canSave();if(/name already exists/i.test(error.message)){input('builderName').classList.add('invalid');input('builderName').focus();}toast(error.message,true);}}
   };
-  input('cancelBuilder').onclick=()=>{saveDraft();navigate('collections?screen=list');};
-  actions.querySelector('button').onclick=()=>{
+  input('cancelBuilder').onclick=()=>{saveDraft();appState.navigate('collections?screen=list');};
+  appState.actions.querySelector('button').onclick=()=>{
     if((draft.preview||draft.name||draft.query)&&!confirm('Discard this draft and start a new collection?'))return;
-    ++operation;collectionDraftRequests.delete(draft.id);saveViewState('collections',{draft:null,scrollTop:0});navigate('collections?screen=builder',{replace:true});
+    ++operation;appState.collectionDraftRequests.delete(draft.id);saveViewState('collections',{draft:null,scrollTop:0});appState.navigate('collections?screen=builder',{replace:true});
   };
   saveDraft();renderPreview();icons();
-  if(preview&&!collectionDraftRequests.has(draft.id)){
-    const version=operation,requestSequence=collectionRequestSequence;
+  if(preview&&!appState.collectionDraftRequests.has(draft.id)){
+    const version=operation,requestSequence=appState.collectionRequestSequence;
     try{
       const checked=await api('/api/v1/collection-previews/validate',{method:'POST',body:JSON.stringify({...fields(),media_item_ids:preview.items.map(item=>item.id)})});
-      if(!root.isConnected||version!==operation||requestSequence!==collectionRequestSequence||viewState('collections').draft?.id!==draft.id)return;
+      if(!root.isConnected||version!==operation||requestSequence!==appState.collectionRequestSequence||viewState('collections').draft?.id!==draft.id)return;
       updateDraft({preview:{...preview,can_save:checked.can_save,items:checked.items.map((item,index)=>({...preview.items[index],...item}))}});
       renderPreview();
     }catch(error){if(root.isConnected){input('commitCollection').disabled=true;input('builderStatus').textContent=`Could not validate this draft: ${error.message}`;}}

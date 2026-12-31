@@ -1,19 +1,31 @@
 // Import view and import history.
-async function showImport() {
-  const epoch=renderEpoch;
+import {api} from '../api.js';
+import {droppedUrl, transferFilenameHint} from '../import_drop.js';
+import {libraryLinkClick, loadShelvesCatalog, nextDefaultShelfColor, openShelfInLibrary, waitForJob} from './core.js';
+import {toast} from './diagnostics.js';
+import {extractDroppedFilesAndFolder, renderHistoryRow} from './inspector.js';
+import {renderSetStatus, restoreSetImportMonitor} from './jobs.js';
+import {esc, icons} from './preferences.js';
+import {attachShelfCombo, resolveOrCreateShelf, shelfComboHtml} from './shelves.js';
+import {appState, saveViewState, viewState} from './state.js';
+import {findShelfByName, setHeader} from './ui-helpers.js';
+
+// Import view and import history.
+export async function showImport() {
+  const epoch=appState.renderEpoch;
   setHeader('Import', 'Drop an image or paste a link');
   const [history] = await Promise.all([
     api('/api/v1/history?limit=100&entity_type=background_job'),
     loadShelvesCatalog(),
   ]);
-  if(epoch!==renderEpoch||currentView!=='import')return;
+  if(epoch!==appState.renderEpoch||appState.currentView!=='import')return;
   const importState = viewState('import');
   const historyLabels = {'import.pending':'Importing','import.accepted':'Imported','import.review':'Waiting for review','import.duplicate':'Already imported','import.rejected':'Review rejected','import.failed':'Import failed','import.set_completed':'Set imported','import.set_partial':'Set partially imported','import.set_cancelled':'Set import stopped'};
   const historyRows = history.items.map(item => renderHistoryRow(item, historyLabels)).join('');
-  const initialShelf = shelvesCatalog.find(s => Number(s.id) === Number(importState.importShelfId)) || findShelfByName(importState.importShelfName) || null;
+  const initialShelf = appState.shelvesCatalog.find(s => Number(s.id) === Number(importState.importShelfId)) || findShelfByName(importState.importShelfName) || null;
   const initialShelfName = initialShelf ? initialShelf.name : (importState.importShelfName || '');
   const initialShelfColor = initialShelf ? initialShelf.color : nextDefaultShelfColor();
-  workspace.innerHTML = `<div class="page"><section id="dropImport" class="drop-import" tabindex="0"><i data-lucide="upload-cloud"></i><strong>Drop a file, image link, or post link here</strong><span>Paste an image, video, or URL into this window</span><input id="fileImport" type="file" accept="image/*,video/*" multiple hidden><button id="chooseImport" type="button" class="btn primary"><i data-lucide="file-up"></i>Choose file</button><input id="pasteImport" class="control" type="url" placeholder="https://..." aria-label="Image or post URL"><button id="submitUrlImport" type="button" class="btn"><i data-lucide="link"></i>Resolve and import</button><div class="import-shelf-controls"><label class="import-shelf-check" title="Assign all imported files in this batch (including already-imported duplicates) to the selected shelf"><input id="importUseShelf" type="checkbox" ${importState.importUseShelf ? 'checked' : ''}><span>Add to shelf</span></label><div id="importShelfBar" class="import-shelf-bar" ${importState.importUseShelf ? '' : 'hidden'}>${shelfComboHtml({idPrefix: 'importShelf', placeholder: 'Shelf...', value: initialShelfName, color: initialShelfColor, title: 'Select an existing shelf or type a new name'})}<button id="importCreateShelfBtn" type="button" class="icon-btn" title="Create or confirm shelf"><i data-lucide="plus"></i></button><button id="openImportShelfLibrary" type="button" class="icon-btn" title="Open selected shelf in Library"><i data-lucide="images"></i></button></div></div><div id="importResolveStatus" class="muted" aria-live="polite"></div></section><section class="import-history"><div class="page-head"><h2>Import history</h2><span class="badge">${history.page.total}</span></div><div class="item-list">${historyRows || '<div class="empty">History is empty</div>'}</div></section></div>`;
+  appState.workspace.innerHTML = `<div class="page"><section id="dropImport" class="drop-import" tabindex="0"><i data-lucide="upload-cloud"></i><strong>Drop a file, image link, or post link here</strong><span>Paste an image, video, or URL into this window</span><input id="fileImport" type="file" accept="image/*,video/*" multiple hidden><button id="chooseImport" type="button" class="btn primary"><i data-lucide="file-up"></i>Choose file</button><input id="pasteImport" class="control" type="url" placeholder="https://..." aria-label="Image or post URL"><button id="submitUrlImport" type="button" class="btn"><i data-lucide="link"></i>Resolve and import</button><div class="import-shelf-controls"><label class="import-shelf-check" title="Assign all imported files in this batch (including already-imported duplicates) to the selected shelf"><input id="importUseShelf" type="checkbox" ${importState.importUseShelf ? 'checked' : ''}><span>Add to shelf</span></label><div id="importShelfBar" class="import-shelf-bar" ${importState.importUseShelf ? '' : 'hidden'}>${shelfComboHtml({idPrefix: 'importShelf', placeholder: 'Shelf...', value: initialShelfName, color: initialShelfColor, title: 'Select an existing shelf or type a new name'})}<button id="importCreateShelfBtn" type="button" class="icon-btn" title="Create or confirm shelf"><i data-lucide="plus"></i></button><button id="openImportShelfLibrary" type="button" class="icon-btn" title="Open selected shelf in Library"><i data-lucide="images"></i></button></div></div><div id="importResolveStatus" class="muted" aria-live="polite"></div></section><section class="import-history"><div class="page-head"><h2>Import history</h2><span class="badge">${history.page.total}</span></div><div class="item-list">${historyRows || '<div class="empty">History is empty</div>'}</div></section></div>`;
   const drop = document.querySelector('#dropImport'); const fileInput = document.querySelector('#fileImport');
   const useShelfInput = document.querySelector('#importUseShelf');
   const shelfBar = document.querySelector('#importShelfBar');
@@ -132,11 +144,11 @@ async function showImport() {
     if (res.job_ids?.length > 1) {
       const total = res.job_ids.length;
       let done = 0;
-      jobStatus.textContent = `Importing 1/${total}...`;
+      appState.jobStatus.textContent = `Importing 1/${total}...`;
       const jobs = await Promise.all(res.job_ids.map(id => waitForJob(id, value => {
         updateQueuedHistoryRow(id, value);
         if (value.type === 'source_set_import') renderSetStatus(value);
-        else jobStatus.textContent = `Importing ${Math.min(total, done + 1)}/${total}...`;
+        else appState.jobStatus.textContent = `Importing ${Math.min(total, done + 1)}/${total}...`;
       }).catch(error => ({
         id,
         status: 'failed',
@@ -145,10 +157,10 @@ async function showImport() {
       })).then(job => {
         done += 1;
         updateQueuedHistoryRow(id, job);
-        jobStatus.textContent = `Importing ${done}/${total}...`;
+        appState.jobStatus.textContent = `Importing ${done}/${total}...`;
         return job;
       })));
-      jobStatus.textContent = '';
+      appState.jobStatus.textContent = '';
       const failedCount = jobs.filter(j => j?.status === 'failed' || j?.result?.outcome === 'failed').length;
       toast(
         failedCount > 0
@@ -162,10 +174,10 @@ async function showImport() {
     const job = await waitForJob(res.status_url || res.job_id, value => {
       if (singleId) updateQueuedHistoryRow(singleId, value);
       if (value.type === 'source_set_import') renderSetStatus(value);
-      else jobStatus.textContent = value.message || `${value.type}: ${value.progress}%`;
+      else appState.jobStatus.textContent = value.message || `${value.type}: ${value.progress}%`;
     });
     if (singleId) updateQueuedHistoryRow(singleId, job);
-    jobStatus.textContent = '';
+    appState.jobStatus.textContent = '';
     toast(`Import: ${job.result?.outcome || 'failed'}`);
     return [job];
   };
@@ -195,12 +207,12 @@ async function showImport() {
           await api('/api/v1/shelves/items', {method: 'POST', body: JSON.stringify({media_ids: mediaIds, shelf_ids: [Number(shelfId)], action: 'add'})}).catch(() => {});
         }
       }
-      refreshCounts();
-      if (currentView === 'import') showImport();
+      appState.refreshCounts();
+      if (appState.currentView === 'import') showImport();
     } catch (error) {
-      jobStatus.textContent = '';
+      appState.jobStatus.textContent = '';
       toast(error.message, true);
-      if (currentView === 'import') showImport();
+      if (appState.currentView === 'import') showImport();
     }
   };
   document.querySelector('#chooseImport').onclick = () => fileInput.click();
@@ -220,12 +232,12 @@ async function showImport() {
           await api('/api/v1/shelves/items', {method: 'POST', body: JSON.stringify({media_ids: mediaIds, shelf_ids: [Number(shelfId)], action: 'add'})}).catch(() => {});
         }
       }
-      refreshCounts();
-      if (currentView === 'import') showImport();
+      appState.refreshCounts();
+      if (appState.currentView === 'import') showImport();
     } catch (error) {
-      jobStatus.textContent = '';
+      appState.jobStatus.textContent = '';
       toast(error.message, true);
-      if (currentView === 'import') showImport();
+      if (appState.currentView === 'import') showImport();
     }
   };
   drop.ondragover = event => { event.preventDefault(); drop.classList.add('dragging'); };
@@ -244,7 +256,7 @@ async function showImport() {
     else submitUrl(droppedUrl(dataTransfer));
   };
   const handlePaste = event => {
-    if (event.defaultPrevented || currentView !== 'import') return;
+    if (event.defaultPrevented || appState.currentView !== 'import') return;
     const files = [...(event.clipboardData?.files || [])].filter(item => item.type?.startsWith('image/') || item.type?.startsWith('video/'));
     if (files.length) { event.preventDefault(); submitFiles(files, event.clipboardData); return; }
     const rawText = event.clipboardData?.getData('text/plain')?.trim() || '';
@@ -265,8 +277,8 @@ async function showImport() {
     }
   };
   drop.onpaste = handlePaste;
-  cleanupImportPaste();
-  cleanupImportPaste = () => window.removeEventListener('paste', handlePaste);
+  appState.cleanupImportPaste();
+  appState.cleanupImportPaste = () => window.removeEventListener('paste', handlePaste);
   window.addEventListener('paste', handlePaste);
   document.querySelector('#pasteImport').onkeydown = event => {
     if (event.key === 'Enter') {
@@ -284,7 +296,7 @@ async function showImport() {
       waitForJob(jobId, value => updateQueuedHistoryRow(jobId, value))
         .then(job => {
           updateQueuedHistoryRow(jobId, job);
-          refreshCounts();
+          appState.refreshCounts();
         })
         .catch(error => {
           updateQueuedHistoryRow(jobId, {

@@ -1,6 +1,18 @@
+// Tag chips, tag editing, search autocomplete, and token highlighting.
+import {api} from '../api.js';
+import {parseLibrarySearch, toggleSearchTerm, withAuthorFilter} from '../library_search.js';
+import {applySearchTokenSuggestion, normalizeTagInput, searchTokenSuggestionQuery, suggestionQuery} from '../tag_input.js';
+import {loadShelvesCatalog, nextDefaultShelfColor, shelfDotsHtml, shelfToken} from './core.js';
+import {toast} from './diagnostics.js';
+import {showLibrary} from './library.js';
+import {esc, icons} from './preferences.js';
+import {attachShelfCombo, resolveOrCreateShelf, shelfComboHtml} from './shelves.js';
+import {appState} from './state.js';
+import {renderSearchBackdrop} from './ui-helpers.js';
+
 // Tag chips, tag input, search autocomplete, and search highlighting.
-function tagHtml(tag, manual = false) {
-  const parsed = parseLibrarySearch(librarySearch);
+export function tagHtml(tag, manual = false) {
+  const parsed = parseLibrarySearch(appState.librarySearch);
   const tagLower = String(tag ?? '').toLowerCase();
   const included = parsed.includedTags.some(t => t.toLowerCase() === tagLower);
   const excluded = parsed.excludedTags.some(t => t.toLowerCase() === tagLower);
@@ -9,44 +21,44 @@ function tagHtml(tag, manual = false) {
   return `<span class="tag tag-filter${state}${manual ? ' manual' : ''}" data-include-tag="${esc(tag)}" role="button" tabindex="0" title="${manual ? 'Manual tag - click to add to search' : 'Add to search'}">${esc(tag)}${remove}<button type="button" class="tag-exclude" data-exclude-tag="${esc(tag)}" title="Exclude from search"><i data-lucide="circle-minus"></i></button></span>`;
 }
 
-function authorHtml(author) {
+export function authorHtml(author) {
   if (!author) return '<span class="muted-value">Unknown author</span>';
-  const selectedAuthors = parseLibrarySearch(librarySearch).authors;
+  const selectedAuthors = parseLibrarySearch(appState.librarySearch).authors;
   return author.split(',').map(value => value.trim()).filter(Boolean).map(value => {
     const selected = selectedAuthors.some(a => a.toLowerCase() === value.toLowerCase()) ? ' included' : '';
     return `<button type="button" class="tag tag-filter author-filter${selected}" data-include-author="${esc(value)}" title="Search by author">${esc(value)}</button>`;
   }).join('');
 }
 
-function bindAuthorFilters(container = document) {
+export function bindAuthorFilters(container = document) {
   container.querySelectorAll('[data-include-author]').forEach(node => {
     node.onclick = () => applyAuthorFilter(node.dataset.includeAuthor);
   });
 }
 
-function applyAuthorFilter(author) {
+export function applyAuthorFilter(author) {
   const input = document.querySelector('#search');
   if (!input) return;
-  librarySearch = withAuthorFilter(input.value.trim(), author);
-  input.value = librarySearch;
+  appState.librarySearch = withAuthorFilter(input.value.trim(), author);
+  input.value = appState.librarySearch;
   renderSearchBackdrop(input, document.querySelector('#searchBackdrop'));
-  libraryOffset = 0;
-  if (reloadLibrary) reloadLibrary(); else showLibrary();
+  appState.libraryOffset = 0;
+  if (appState.reloadLibrary) appState.reloadLibrary(); else showLibrary();
 }
 
-function appendSearchTerm(term) {
+export function appendSearchTerm(term) {
   const input = document.querySelector('#search');
   if (!input) return;
-  librarySearch = toggleSearchTerm(input.value.trim(), term);
-  input.value = librarySearch;
+  appState.librarySearch = toggleSearchTerm(input.value.trim(), term);
+  input.value = appState.librarySearch;
   renderSearchBackdrop(input, document.querySelector('#searchBackdrop'));
-  libraryOffset = 0;
-  if (reloadLibrary) reloadLibrary(); else showLibrary();
+  appState.libraryOffset = 0;
+  if (appState.reloadLibrary) appState.reloadLibrary(); else showLibrary();
 }
 
-function shelvesSectionHtml(media) {
+export function shelvesSectionHtml(media) {
   const mediaShelves = Array.isArray(media.shelves) ? media.shelves : [];
-  const parsed = parseLibrarySearch(librarySearch);
+  const parsed = parseLibrarySearch(appState.librarySearch);
   const chips = mediaShelves.length
     ? mediaShelves.map(s => {
       const token = shelfToken(s);
@@ -61,7 +73,7 @@ function shelvesSectionHtml(media) {
   return `<div class="field shelves-section"><label title="Personal shelves with custom colors">Shelves</label><div class="tags shelf-chips">${chips}</div><div class="shelf-inspector-controls"><div class="shelf-inspector-row">${shelfComboHtml({idPrefix: 'inspectorShelf', placeholder: 'Shelf...', title: 'Select an existing shelf or type a new name'})}<button id="inspectorAddShelfBtn" type="button" class="icon-btn" title="Add to shelf (creates shelf if new)"><i data-lucide="plus"></i></button></div></div></div>`;
 }
 
-function updateCardShelfDotsInDom(mediaId, shelves) {
+export function updateCardShelfDotsInDom(mediaId, shelves) {
   const cardPreview = document.querySelector(`.media-card[data-id="${mediaId}"] .media-card-preview`);
   if (!cardPreview) return;
   cardPreview.querySelector('.shelf-dots')?.remove();
@@ -69,9 +81,9 @@ function updateCardShelfDotsInDom(mediaId, shelves) {
   if (dotsHtml) cardPreview.insertAdjacentHTML('beforeend', dotsHtml);
 }
 
-let syncLibraryShelfSelects = null;
 
-function renderShelvesSection(media) {
+
+export function renderShelvesSection(media) {
   const pane = document.querySelector('#inspector');
   const section = pane?.querySelector('.shelves-section');
   if (!pane || !section) return;
@@ -80,7 +92,7 @@ function renderShelvesSection(media) {
   icons();
 }
 
-function bindShelvesSection(pane, media) {
+export function bindShelvesSection(pane, media) {
   if (!pane || !media) return;
   pane.querySelectorAll('[data-shelf-token]').forEach(chip => {
     chip.onclick = event => {
@@ -107,12 +119,12 @@ function bindShelvesSection(pane, media) {
       try {
         const res = await api(`/api/v1/shelves/${shelfId}`, {method: 'PATCH', body: JSON.stringify({color})});
         await loadShelvesCatalog();
-        if (selectedMedia && Number(selectedMedia.id) === Number(media.id)) {
-          selectedMedia.shelves = (selectedMedia.shelves || []).map(s => Number(s.id) === shelfId ? {...s, color: res.shelf.color} : s);
-          renderShelvesSection(selectedMedia);
-          updateCardShelfDotsInDom(selectedMedia.id, selectedMedia.shelves);
+        if (appState.selectedMedia && Number(appState.selectedMedia.id) === Number(media.id)) {
+          appState.selectedMedia.shelves = (appState.selectedMedia.shelves || []).map(s => Number(s.id) === shelfId ? {...s, color: res.shelf.color} : s);
+          renderShelvesSection(appState.selectedMedia);
+          updateCardShelfDotsInDom(appState.selectedMedia.id, appState.selectedMedia.shelves);
         }
-        syncLibraryShelfSelects?.();
+        appState.syncLibraryShelfSelects?.();
         renderSearchBackdrop(document.querySelector('#search'), document.querySelector('#searchBackdrop'));
         toast(`Updated color for ${res.shelf.name}`);
       } catch (error) { toast(error.message, true); }
@@ -124,14 +136,14 @@ function bindShelvesSection(pane, media) {
       const shelfId = Number(btn.dataset.removeMediaShelf);
       try {
         const res = await api('/api/v1/shelves/items', {method: 'POST', body: JSON.stringify({media_ids: [media.id], shelf_ids: [shelfId], action: 'remove'})});
-        if (Array.isArray(res.shelves)) shelvesCatalog = res.shelves;
+        if (Array.isArray(res.shelves)) appState.shelvesCatalog = res.shelves;
         const updatedShelves = res.media_shelves?.[String(media.id)] || [];
-        if (selectedMedia && Number(selectedMedia.id) === Number(media.id)) {
-          selectedMedia.shelves = updatedShelves;
-          renderShelvesSection(selectedMedia);
+        if (appState.selectedMedia && Number(appState.selectedMedia.id) === Number(media.id)) {
+          appState.selectedMedia.shelves = updatedShelves;
+          renderShelvesSection(appState.selectedMedia);
         }
         updateCardShelfDotsInDom(media.id, updatedShelves);
-        syncLibraryShelfSelects?.();
+        appState.syncLibraryShelfSelects?.();
         toast('Removed from shelf');
       } catch (error) { toast(error.message, true); }
     };
@@ -145,14 +157,14 @@ function bindShelvesSection(pane, media) {
       const resolved = await resolveOrCreateShelf(name, color);
       if (!resolved?.shelf) return;
       const res = await api('/api/v1/shelves/items', {method: 'POST', body: JSON.stringify({media_ids: [media.id], shelf_ids: [resolved.shelf.id], action: 'add'})});
-      if (Array.isArray(res.shelves)) shelvesCatalog = res.shelves;
+      if (Array.isArray(res.shelves)) appState.shelvesCatalog = res.shelves;
       const updatedShelves = res.media_shelves?.[String(media.id)] || [];
-      if (selectedMedia && Number(selectedMedia.id) === Number(media.id)) {
-        selectedMedia.shelves = updatedShelves;
-        renderShelvesSection(selectedMedia);
+      if (appState.selectedMedia && Number(appState.selectedMedia.id) === Number(media.id)) {
+        appState.selectedMedia.shelves = updatedShelves;
+        renderShelvesSection(appState.selectedMedia);
       }
       updateCardShelfDotsInDom(media.id, updatedShelves);
-      syncLibraryShelfSelects?.();
+      appState.syncLibraryShelfSelects?.();
       if (res.added === 0 && res.already_present > 0) {
         toast(`Already on shelf: ${resolved.shelf.name}`, 'warn');
       } else {
@@ -169,7 +181,7 @@ function bindShelvesSection(pane, media) {
   if (addBtn) addBtn.onclick = assignInspectorShelf;
 }
 
-function tagsSectionHtml(media) {
+export function tagsSectionHtml(media) {
   const manual = new Set(media.manual_tags || []);
   const chips = media.tags.map(tag => tagHtml(tag, manual.has(tag))).join('') || 'No tags';
   return `<details class="tag-section field" open><summary><span>Tags</span><span class="badge">${media.tags.length}</span></summary>`
@@ -178,7 +190,7 @@ function tagsSectionHtml(media) {
     + '</details>';
 }
 
-function bindTagChips(container) {
+export function bindTagChips(container) {
   container.querySelectorAll('[data-include-tag]').forEach(node => {
     const include = () => appendSearchTerm(node.dataset.includeTag);
     node.onclick = event => { if (!event.target.closest('[data-exclude-tag]') && !event.target.closest('[data-remove-tag]')) include(); };
@@ -188,12 +200,12 @@ function bindTagChips(container) {
   container.querySelectorAll('[data-remove-tag]').forEach(node => node.onclick = event => { event.stopPropagation(); removeMediaTag(node.dataset.removeTag); });
 }
 
-function bindTagSection(pane, media) {
+export function bindTagSection(pane, media) {
   bindTagChips(pane);
   attachTagInput(pane.querySelector('#tagAddInput'), pane.querySelector('#tagSuggest'), media.id);
 }
 
-function renderTagSection(media) {
+export function renderTagSection(media) {
   const pane = document.querySelector('#inspector');
   const section = pane?.querySelector('.tag-section');
   if (!pane || !section) return;
@@ -202,13 +214,13 @@ function renderTagSection(media) {
   icons();
 }
 
-function applyTagChange(media) {
-  if (!selectedMedia || Number(selectedMedia.id) !== Number(media.id)) return;
-  selectedMedia = media;
+export function applyTagChange(media) {
+  if (!appState.selectedMedia || Number(appState.selectedMedia.id) !== Number(media.id)) return;
+  appState.selectedMedia = media;
   renderTagSection(media);
 }
 
-async function addMediaTag(mediaId, rawTag, input, suggest) {
+export async function addMediaTag(mediaId, rawTag, input, suggest) {
   const tag = normalizeTagInput(rawTag);
   if (!tag) { toast('Enter a valid tag', true); return; }
   try {
@@ -222,9 +234,9 @@ async function addMediaTag(mediaId, rawTag, input, suggest) {
   } catch (error) { toast(error.message, true); }
 }
 
-async function removeMediaTag(tag) {
-  if (!selectedMedia) return;
-  const mediaId = selectedMedia.id;
+export async function removeMediaTag(tag) {
+  if (!appState.selectedMedia) return;
+  const mediaId = appState.selectedMedia.id;
   try {
     const media = await api(`/api/v1/media/${mediaId}/tags?tag=${encodeURIComponent(tag)}`, {method:'DELETE'});
     applyTagChange(media);
@@ -232,11 +244,11 @@ async function removeMediaTag(tag) {
   } catch (error) { toast(error.message, true); }
 }
 
-let tagSuggestToken = 0;
 
-const escapeHtml = esc;
 
-function attachTagInput(input, suggest, mediaId) {
+export const escapeHtml = esc;
+
+export function attachTagInput(input, suggest, mediaId) {
   if (!input || !suggest) return;
   let items = [];
   let active = -1;
@@ -255,10 +267,10 @@ function attachTagInput(input, suggest, mediaId) {
     suggest.querySelectorAll('.tag-suggest-item').forEach((node, index) => { node.onmousedown = event => { event.preventDefault(); pick(items[index].tag); }; });
   };
   const request = async prefix => {
-    const token = ++tagSuggestToken;
+    const token = ++appState.tagSuggestToken;
     try {
       const data = await api(`/api/v1/tags?q=${encodeURIComponent(prefix)}&limit=20`);
-      if (token !== tagSuggestToken) return;
+      if (token !== appState.tagSuggestToken) return;
       items = data.items || []; active = -1; renderItems();
     } catch { close(); }
   };
@@ -281,7 +293,7 @@ function attachTagInput(input, suggest, mediaId) {
   input.onblur = () => setTimeout(close, 120);
 }
 
-function attachSearchAutocomplete(input, suggest, onPick) {
+export function attachSearchAutocomplete(input, suggest, onPick) {
   if (!input || !suggest) return;
   let items = [];
   let active = -1;
@@ -315,10 +327,10 @@ function attachSearchAutocomplete(input, suggest, onPick) {
     });
   };
   const request = async prefix => {
-    const token = ++tagSuggestToken;
+    const token = ++appState.tagSuggestToken;
     try {
       const data = await api(`/api/v1/tags?q=${encodeURIComponent(prefix)}&limit=20`);
-      if (token !== tagSuggestToken) return;
+      if (token !== appState.tagSuggestToken) return;
       items = data.items || [];
       active = -1;
       renderItems();

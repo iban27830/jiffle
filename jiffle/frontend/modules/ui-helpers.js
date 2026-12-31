@@ -1,24 +1,29 @@
+// Shared header, shelf lookup, and search-highlight helpers.
+import {shelfToken} from './core.js';
+import {esc, icons} from './preferences.js';
+import {appState} from './state.js';
+
 // Small shared UI helpers (header, toast, clipboard).
-function setHeader(name, detail = '', controls = '') {
-  title.textContent = name;
-  meta.textContent = detail;
-  actions.innerHTML = controls;
+export function setHeader(name, detail = '', controls = '') {
+  appState.title.textContent = name;
+  appState.meta.textContent = detail;
+  appState.actions.innerHTML = controls;
   icons();
 }
 
-function findShelfByName(rawName) {
+export function findShelfByName(rawName) {
   const trimmed = String(rawName ?? '').trim().replace(/^"+|"+$/g, '').trim();
   if (!trimmed) return null;
   const lower = trimmed.toLowerCase();
   const slug = lower.replace(/\s+/g, '_');
-  return shelvesCatalog.find(s => {
+  return appState.shelvesCatalog.find(s => {
     const nameLower = String(s.name || '').trim().toLowerCase();
     const tokLower = shelfToken(s).toLowerCase();
     return nameLower === lower || tokLower === lower || tokLower === slug;
   }) || null;
 }
 
-function highlightSearchTokensHtml(value) {
+export function highlightSearchTokensHtml(value) {
   const text = String(value ?? '');
   if (!text) return '';
   const tokenRe = /(?:[^\s"]+|"[^"]*")+/g;
@@ -49,13 +54,13 @@ function highlightSearchTokensHtml(value) {
   return out;
 }
 
-function renderSearchBackdrop(inputNode, backdropNode) {
+export function renderSearchBackdrop(inputNode, backdropNode) {
   if (!inputNode || !backdropNode) return;
   backdropNode.innerHTML = highlightSearchTokensHtml(inputNode.value);
   backdropNode.scrollLeft = inputNode.scrollLeft;
 }
 
-function bindSearchBackdrop(inputNode, backdropNode) {
+export function bindSearchBackdrop(inputNode, backdropNode) {
   if (!inputNode || !backdropNode) return;
   const sync = () => renderSearchBackdrop(inputNode, backdropNode);
   inputNode.addEventListener('input', sync);

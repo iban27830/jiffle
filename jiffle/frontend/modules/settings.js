@@ -1,17 +1,25 @@
 // Settings view and form wiring.
-async function showSettingsPage() {
-  const epoch=renderEpoch;
+import {api} from '../api.js';
+import {toast} from './diagnostics.js';
+import {runJob} from './jobs.js';
+import {allowedFontSizes, applyFontSize, applyLibraryPrefs, esc, icons, libraryPrefs, savedFontSize, saveLibraryPrefs} from './preferences.js';
+import {appState, restoreScrollState, saveViewState, viewState} from './state.js';
+import {setHeader} from './ui-helpers.js';
+
+// Settings view and form wiring.
+export async function showSettingsPage() {
+  const epoch=appState.renderEpoch;
   setHeader('Settings', 'Interface, limits, and connections');
   const [data, tagConfig] = await Promise.all([
     api('/api/v1/settings'), api('/api/v1/tag-rules'),
   ]);
-  if(epoch!==renderEpoch)return;
+  if(epoch!==appState.renderEpoch)return;
   const prefs = libraryPrefs();
   const fontSize = savedFontSize();
   const defaultPaths = {media_path:'media', thumbnail_path:'thumbnails', import_staging_path:'import-staging', export_path:'collections'};
   const field = (name, label, options = {}) => `<div class="form-row"><label for="setting-${name}">${label}</label>${options.hint ? `<small class="field-hint">${options.hint}</small>` : ''}<div class="${options.pathPicker ? 'path-control' : ''}"><input id="setting-${name}" class="control" name="${name}" type="${options.type || 'text'}" value="${options.secret ? '' : esc(data[name] || '')}" placeholder="${options.secret && data[`${name}_configured`] ? 'Configured - leave blank to keep unchanged' : esc(options.placeholder || (defaultPaths[name] ? `Default: folder ${defaultPaths[name]} next to the application` : ''))}">${options.pathPicker ? `<button type="button" class="icon-btn choose-directory" data-target="setting-${name}" title="Choose folder"><i data-lucide="folder-open"></i></button>` : ''}</div></div>`;
   const provider = (name, label, description, fields, extra = '') => `<details class="settings-subsection"><summary><span><strong>${label}</strong><small>${description}</small></span><i data-lucide="chevron-down"></i></summary><div class="settings-subsection-body">${fields.join('')}<div class="section-actions"><button type="button" class="btn test-source" data-provider="${name}"><i data-lucide="plug-zap"></i>Test</button>${extra}</div></div></details>`;
-  workspace.innerHTML = `<div class="settings-page"><form id="settingsForm" class="settings-form">
+  appState.workspace.innerHTML = `<div class="settings-page"><form id="settingsForm" class="settings-form">
     <details class="settings-section" open><summary><span class="section-icon"><i data-lucide="hard-drive"></i></span><span><strong>Storage</strong><small>Source files, exports, and service directories</small></span><i data-lucide="chevron-down"></i></summary><div class="settings-section-body">
       ${field('media_path','Source media',{hint:'The folder where Jiffle stores accepted images and videos.',pathPicker:true})}
       ${field('export_path','Exported collections',{hint:'The folder for exported collections.',pathPicker:true})}
@@ -103,7 +111,7 @@ async function showSettingsPage() {
     try {
       const updated = await api('/api/v1/settings',{method:'PATCH',body:JSON.stringify({search_default_mode:mode})});
       data.search_default_mode = updated.search_default_mode;
-      serverSearchDefaultMode = updated.search_default_mode === 'exact' ? 'exact' : 'contains';
+      appState.serverSearchDefaultMode = updated.search_default_mode === 'exact' ? 'exact' : 'contains';
       toast('Search default saved');
     } catch (error) { toast(error.message,true); }
   };

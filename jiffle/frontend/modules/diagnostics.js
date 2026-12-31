@@ -1,11 +1,14 @@
+// Provider diagnostics, review verdicts, and toast helpers.
+import {esc} from './preferences.js';
+
 // Provider diagnostics and review verdict helpers.
-const diagnosticStageHeadings = {
+export const diagnosticStageHeadings = {
   metadata: 'Metadata',
   exact_search: 'Exact search (file hash)',
   exact_download: 'Candidate download',
   perceptual_search: 'Similarity search (reverse image)',
 };
-const diagnosticStatusLabels = {
+export const diagnosticStatusLabels = {
   matched: 'matched', no_result: 'no result', network_error: 'network error',
   authorization_error: 'authorization required', unavailable: 'unavailable',
   timeout: 'timed out', skipped: 'skipped', not_configured: 'not configured',
@@ -14,15 +17,15 @@ const diagnosticStatusLabels = {
 // Sources whose account credentials widen the search: they either need a login
 // outright or answer fewer results while anonymous.  Used to explain an empty
 // search instead of claiming that nothing exists anywhere.
-const AUTH_CAPABLE_PROVIDERS = new Set(['danbooru','e621','e926','gelbooru','rule34','furaffinity']);
-const ERROR_DIAGNOSTIC_STATUSES = new Set(['network_error','timeout','unavailable','skipped']);
-const diagnosticStatusIcons = {
+export const AUTH_CAPABLE_PROVIDERS = new Set(['danbooru','e621','e926','gelbooru','rule34','furaffinity']);
+export const ERROR_DIAGNOSTIC_STATUSES = new Set(['network_error','timeout','unavailable','skipped']);
+export const diagnosticStatusIcons = {
   matched: 'check-circle', no_result: 'minus-circle', network_error: 'triangle-alert',
   authorization_error: 'key-round', unavailable: 'triangle-alert',
   timeout: 'clock', skipped: 'circle-slash', not_configured: 'key-round',
   not_supported: 'circle-slash',
 };
-function diagnosticCapabilities(diagnostics) {
+export function diagnosticCapabilities(diagnostics) {
   const list = (Array.isArray(diagnostics) ? diagnostics : []).filter(item => item && item.stage);
   const authProviders = new Set();
   const limitedProviders = new Set();
@@ -51,10 +54,10 @@ function diagnosticCapabilities(diagnostics) {
   });
   return {authProviders, limitedProviders, errorProviders, okProviders, checked};
 }
-function sourceBadge(tone, icon, text, title) {
+export function sourceBadge(tone, icon, text, title) {
   return `<span class="source-badge source-badge-${tone}" title="${esc(title)}"><i data-lucide="${icon}"></i>${text ? `<span>${esc(text)}</span>` : ''}</span>`;
 }
-function providerLabel(providers) {
+export function providerLabel(providers) {
   // Naming the providers on the badge is what makes a partial search visible at
   // a glance: an icon alone leaves "another source was never checked" hidden
   // until the search log is opened.
@@ -62,7 +65,7 @@ function providerLabel(providers) {
   const shown = names.slice(0, 3).join(', ');
   return names.length > 3 ? `${shown} +${names.length - 3}` : shown;
 }
-function reviewCardVerdictBadge({found = false, count = 0, diagnostics = [], outcome = ''} = {}) {
+export function reviewCardVerdictBadge({found = false, count = 0, diagnostics = [], outcome = ''} = {}) {
   const caps = diagnosticCapabilities(diagnostics);
   const badges = [];
   if (found) {
@@ -80,7 +83,7 @@ function reviewCardVerdictBadge({found = false, count = 0, diagnostics = [], out
   }
   return badges.join('');
 }
-function sourceVerdictBadges({found = false, count = 0, diagnostics = [], outcome = ''} = {}) {
+export function sourceVerdictBadges({found = false, count = 0, diagnostics = [], outcome = ''} = {}) {
   const caps = diagnosticCapabilities(diagnostics);
   const badges = [];
   if (found) {
@@ -105,7 +108,7 @@ function sourceVerdictBadges({found = false, count = 0, diagnostics = [], outcom
   }
   return badges.join('');
 }
-function sourceOutcomeLabel(outcome, diagnostics) {
+export function sourceOutcomeLabel(outcome, diagnostics) {
   const caps = diagnosticCapabilities(diagnostics);
   if (outcome === 'accepted') return 'Source found and verified';
   if (outcome === 'candidates') {
@@ -119,7 +122,7 @@ function sourceOutcomeLabel(outcome, diagnostics) {
   if (caps.limitedProviders.size) return 'Not found anonymously';
   return 'No source found · every source checked';
 }
-function historyDiagnostics(details) {
+export function historyDiagnostics(details) {
   const diagnostics = Array.isArray(details.provider_diagnostics) ? details.provider_diagnostics.map(item => ({...item})) : [];
   if (diagnostics.length) return diagnostics;
   return (Array.isArray(details.provider_errors) ? details.provider_errors : []).map(error => ({
@@ -127,7 +130,7 @@ function historyDiagnostics(details) {
     candidate_count: 0, code: error.code, message: error.message, remote_id: error.remote_id,
   }));
 }
-function historyDiagnosticSummary(details, diagnostics) {
+export function historyDiagnosticSummary(details, diagnostics) {
   const status = details.search_status || details.search_state || details.search_outcome || (diagnostics.some(item => item.status === 'authorization_error') ? 'authorization_error' : diagnostics.some(item => item.status === 'network_error') ? 'network_error' : diagnostics.some(item => item.status === 'unavailable') ? 'candidate_download_failed' : 'no_result');
   const caps = diagnosticCapabilities(diagnostics);
   const tbibDownload = diagnostics.some(item => String(item.provider || '').toLowerCase() === 'tbib' && item.stage === 'exact_download' && item.status === 'unavailable');
@@ -146,7 +149,7 @@ function historyDiagnosticSummary(details, diagnostics) {
   if (caps.limitedProviders.size) return 'Exact source not found anonymously - sign in for more';
   return 'Exact source not found';
 }
-function historyDiagnosticsHtml(details, item) {
+export function historyDiagnosticsHtml(details, item) {
   if (item.event_type === 'import.pending') {
     return '<details class="history-diagnostics"><summary>Provider diagnostics</summary><p>Resolving providers...</p></details>';
   }
@@ -157,7 +160,7 @@ function historyDiagnosticsHtml(details, item) {
   return `<details class="history-diagnostics"><summary>${esc(summary)}</summary><ul>${diagnosticRowsHtml(diagnostics)}</ul></details>`;
 }
 
-function diagnosticResultCount(item) {
+export function diagnosticResultCount(item) {
   // A source that was never queried (unsupported, unconfigured, or skipped)
   // has no meaningful result count to show.
   if (['not_supported', 'not_configured', 'skipped'].includes(item.status)) return '';
@@ -180,7 +183,7 @@ function diagnosticResultCount(item) {
     ? ' (only ≥80% similarity are kept)' : '';
   return ` · ${count} result${count === 1 ? '' : 's'}${hint}`;
 }
-function diagnosticRowHtml(row) {
+export function diagnosticRowHtml(row) {
   const status = row.already_checked && row.status === 'no_result'
     ? 'no result (already checked)'
     : (diagnosticStatusLabels[row.status] || row.status || 'unknown');
@@ -196,7 +199,7 @@ function diagnosticRowHtml(row) {
   const icon = diagnosticStatusIcons[row.status] || 'info';
   return `<li class="diagnostic-row diagnostic-${esc(row.status || 'unknown')}"><i class="diagnostic-icon" data-lucide="${icon}"></i><span><strong>${esc(row.provider || 'unknown')}</strong> · ${esc(status)}${count}${remote}${confidence}${author}${technical}${message}${sourceLink}</span></li>`;
 }
-function diagnosticRowsHtml(diagnostics) {
+export function diagnosticRowsHtml(diagnostics) {
   if (!diagnostics.length) return '<li>No provider diagnostics were recorded.</li>';
   const order = ['metadata', 'exact_search', 'exact_download', 'perceptual_search'];
   const byStage = new Map();
@@ -216,7 +219,7 @@ function diagnosticRowsHtml(diagnostics) {
   }).join('');
 }
 
-function toast(message, variant = false) {
+export function toast(message, variant = false) {
   const node = document.querySelector('#toast');
   const savebar = document.querySelector('.builder-savebar');
   node.style.bottom = savebar ? `${window.innerHeight-savebar.getBoundingClientRect().top+10}px` : '';
@@ -227,7 +230,7 @@ function toast(message, variant = false) {
   toast.timer = setTimeout(() => node.className = 'toast', 2600);
 }
 
-async function copyTextToClipboard(value) {
+export async function copyTextToClipboard(value) {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(value);

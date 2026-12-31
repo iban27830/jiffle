@@ -1,9 +1,16 @@
+// Collection export state and archive/folder delivery.
+import {api} from '../api.js';
+import {toast} from './diagnostics.js';
+import {runJob} from './jobs.js';
+import {icons} from './preferences.js';
+import {appState} from './state.js';
+
 // Collection export state and ZIP/folder delivery helpers.
-function applyCollectionExportStates() {
+export function applyCollectionExportStates() {
   document.querySelectorAll('.export[data-id], #exportSavedCollection[data-id]').forEach(button => {
     const id = Number(button.dataset.id);
-    const exporting = exportingCollections.has(id);
-    const exported = !exporting && exportedCollections.has(id);
+    const exporting = appState.exportingCollections.has(id);
+    const exported = !exporting && appState.exportedCollections.has(id);
     button.disabled = exporting || exported;
     button.innerHTML = exporting
       ? '<i data-lucide="refresh-cw" class="spin"></i>Exporting…'
@@ -13,11 +20,11 @@ function applyCollectionExportStates() {
   });
   document.querySelectorAll('.archive[data-id]').forEach(button => {
     const id = Number(button.dataset.id);
-    button.disabled = exportingCollections.has(id);
+    button.disabled = appState.exportingCollections.has(id);
   });
   icons();
 }
-function archiveFilenameFromDisposition(header, fallback) {
+export function archiveFilenameFromDisposition(header, fallback) {
   if (typeof header === 'string') {
     const utf8Match = /filename\*=UTF-8''([^;\s]+)/i.exec(header);
     if (utf8Match) {
@@ -28,7 +35,7 @@ function archiveFilenameFromDisposition(header, fallback) {
   }
   return fallback;
 }
-async function performArchiveDownload(id) {
+export async function performArchiveDownload(id) {
   const check = await api(`/api/v1/collections/${id}/export-preview`);
   if (!check.can_export) {
     throw new Error(
@@ -37,7 +44,7 @@ async function performArchiveDownload(id) {
         : `Export blocked: ${check.violations.join(', ')}`
     );
   }
-  jobStatus.textContent = 'Preparing ZIP archive...';
+  appState.jobStatus.textContent = 'Preparing ZIP archive...';
   toast('Preparing ZIP archive...');
   const response = await fetch(`/api/v1/collections/${id}/export-archive`);
   if (!response.ok) {
@@ -63,27 +70,27 @@ async function performArchiveDownload(id) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
 }
-async function downloadCollectionArchive(id) {
+export async function downloadCollectionArchive(id) {
   const collectionId = Number(id);
-  if (!collectionId || exportingCollections.has(collectionId)) return;
-  exportingCollections.add(collectionId);
+  if (!collectionId || appState.exportingCollections.has(collectionId)) return;
+  appState.exportingCollections.add(collectionId);
   applyCollectionExportStates();
   try {
     await performArchiveDownload(collectionId);
-    exportedCollections.add(collectionId);
+    appState.exportedCollections.add(collectionId);
     toast('ZIP archive ready');
   } catch (error) {
     toast(error.message, true);
   } finally {
-    exportingCollections.delete(collectionId);
-    jobStatus.textContent = '';
+    appState.exportingCollections.delete(collectionId);
+    appState.jobStatus.textContent = '';
     applyCollectionExportStates();
   }
 }
-async function exportCollection(id) {
+export async function exportCollection(id) {
   const collectionId = Number(id);
-  if (!collectionId || exportingCollections.has(collectionId) || exportedCollections.has(collectionId)) return;
-  exportingCollections.add(collectionId);
+  if (!collectionId || appState.exportingCollections.has(collectionId) || appState.exportedCollections.has(collectionId)) return;
+  appState.exportingCollections.add(collectionId);
   applyCollectionExportStates();
   let mode = 'download';
   try { mode = (await api('/api/v1/settings')).collection_export_mode || 'download'; } catch {}
@@ -96,16 +103,16 @@ async function exportCollection(id) {
       await performArchiveDownload(collectionId);
       if (mode === 'download') toast('ZIP archive ready');
     }
-    exportedCollections.add(collectionId);
+    appState.exportedCollections.add(collectionId);
   } catch (error) {
     toast(error.message, true);
   } finally {
-    exportingCollections.delete(collectionId);
-    jobStatus.textContent = '';
+    appState.exportingCollections.delete(collectionId);
+    appState.jobStatus.textContent = '';
     applyCollectionExportStates();
   }
 }
-workspace.addEventListener('click', event => {
+appState.workspace.addEventListener('click', event => {
   const button = event.target.closest?.('.archive');
   if (!button || button.disabled) return;
   event.preventDefault();

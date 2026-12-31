@@ -1,21 +1,30 @@
+// Review cards, lightbox, and search-log helpers.
+import {api} from '../api.js';
+import {formatDateTime} from '../time.js';
+import {diagnosticRowsHtml, historyDiagnostics, reviewCardVerdictBadge, sourceOutcomeLabel, sourceVerdictBadges, toast} from './diagnostics.js';
+import {runJob} from './jobs.js';
+import {esc, icons, safeHref} from './preferences.js';
+import {applyAcceptStates, showReview} from './review.js';
+import {appState} from './state.js';
+
 // Review queue cards, lightbox, and search-log helpers.
-const reviewReasonLabels = {
+export const reviewReasonLabels = {
   source_required: 'Needs a source', source_candidates: 'Choose a source',
   metadata_update: 'Metadata update', previously_deleted: 'Previously deleted',
 };
-function reviewReasonLabel(reason) {
+export function reviewReasonLabel(reason) {
   return reviewReasonLabels[reason] || String(reason || 'Review').replaceAll('_', ' ').replace(/^./, character => character.toUpperCase());
 }
 
-const reviewSearchLabels = {
+export const reviewSearchLabels = {
   no_source: 'Checked · no source', candidates: 'Checked · candidates',
   unavailable: 'Checked · error',
 };
-function reviewSearchLabel(search) {
+export function reviewSearchLabel(search) {
   const label = reviewSearchLabels[search.last_outcome] || 'Checked';
   return Number(search.count) > 1 ? `${label} ×${Number(search.count)}` : label;
 }
-function reviewSearchTitle(search) {
+export function reviewSearchTitle(search) {
   const diagnostics = historyDiagnostics(search.last_details || {});
   const parts = [sourceOutcomeLabel(search.last_outcome, diagnostics)];
   if (search.last_message) parts.push(search.last_message);
@@ -23,31 +32,31 @@ function reviewSearchTitle(search) {
   return parts.join(' · ');
 }
 
-function warnIfReviewSearchApiIsOutdated(items) {
+export function warnIfReviewSearchApiIsOutdated(items) {
   // A running backend from before the update does not return the per-card
   // search summary, so the persistent lock cannot work until it restarts.
-  if (reviewSearchApiWarned) return;
+  if (appState.reviewSearchApiWarned) return;
   const candidates = items.filter(item => item.kind !== 'metadata');
   if (!candidates.length || candidates.some(item => Object.prototype.hasOwnProperty.call(item, 'search'))) return;
-  reviewSearchApiWarned = true;
+  appState.reviewSearchApiWarned = true;
   toast('Restart Jiffle to finish the update: the Review search log is not available in this session', true);
 }
 
-function reviewCardHtml(item) {
+export function reviewCardHtml(item) {
   const reason = `<span class="review-card-reason">${esc(reviewReasonLabel(item.reason))}</span>`;
   const kindMarker = item.type === 'video' ? '<span class="media-kind-marker">Video</span>' : '';
   const videoFallbackAttr = item.type === 'video' ? ` data-video-fallback="${esc(item.content_url)}"` : '';
   if (item.kind === 'metadata') {
     return `<article class="media-card review-card" data-review-kind="metadata"><div class="review-card-preview" data-open-review-content="${esc(item.content_url)}" data-review-type="${esc(item.type || 'image')}" title="Open full size"><img loading="lazy" src="${esc(item.thumbnail_url)}" alt=""${videoFallbackAttr}>${reason}${kindMarker}</div><div class="review-card-actions"><button type="button" class="icon-btn" data-open-review-content="${esc(item.content_url)}" data-review-type="${esc(item.type || 'image')}" data-review-title="Media #${item.media_id}" title="Open full size"><i data-lucide="maximize-2"></i></button><button type="button" class="icon-btn good" data-accept-metadata="${item.suggestion_id}" title="Apply metadata"><i data-lucide="check"></i></button><button type="button" class="icon-btn danger" data-reject-metadata="${item.suggestion_id}" title="Ignore"><i data-lucide="trash-2"></i></button></div></article>`;
   }
-  const selected = reviewSelection.has(item.id) ? ' checked' : '';
+  const selected = appState.reviewSelection.has(item.id) ? ' checked' : '';
   const candidateCount = (item.source_candidates || []).length;
-  const accepting = reviewAccepting.has(Number(item.id));
+  const accepting = appState.reviewAccepting.has(Number(item.id));
   // The server keeps the searched state; the local map covers a search that
   // just finished while an older backend has not been restarted yet.
   const search = (item.search && Number(item.search.count || 0) > 0)
     ? item.search
-    : (reviewLocalSearches.get(Number(item.id)) || {});
+    : (appState.reviewLocalSearches.get(Number(item.id)) || {});
   const searched = Number(search.count || 0) > 0;
   const found = candidateCount > 0 || search.last_outcome === 'accepted';
   // Every card is searched once by its import, so the badges always describe
@@ -79,7 +88,7 @@ function reviewCardHtml(item) {
   return `<article class="${cardClass}" data-review-kind="candidate" data-review-id="${item.id}"><div class="review-card-preview" data-open-review="${item.id}" title="Open full size"><img loading="lazy" src="${esc(item.thumbnail_url)}" alt=""${videoFallbackAttr}>${reason}${kindMarker}${verdictBadges}${acceptingBadge}<label class="review-card-select" title="Select for recheck"><input type="checkbox" data-review-select="${item.id}"${selected}></label></div><div class="review-card-actions"><button type="button" class="icon-btn" data-open-review="${item.id}" title="Open full size to choose a source"><i data-lucide="maximize-2"></i></button>${recheck}${log}<button type="button" class="icon-btn danger" data-review-reject="${item.id}" title="Reject"><i data-lucide="trash-2"></i></button></div></article>`;
 }
 
-function lightboxCandidateMedia(candidate) {
+export function lightboxCandidateMedia(candidate) {
   const source = candidate.content_url || candidate.thumbnail_url;
   if (candidate.media_type === 'video') {
     return `<video src="${esc(source)}" controls playsinline preload="metadata"></video>`;
@@ -87,20 +96,20 @@ function lightboxCandidateMedia(candidate) {
   return `<img src="${esc(source)}" alt="" loading="lazy">`;
 }
 
-function candidateTagChips(values, extraClass = '') {
+export function candidateTagChips(values, extraClass = '') {
   const tags = (Array.isArray(values) ? values : []).map(value => String(value).trim()).filter(Boolean);
   if (!tags.length) return '';
   return `<div class="candidate-tag-list">${tags.map(tag => `<span class="candidate-tag${extraClass}">${esc(tag)}</span>`).join('')}</div>`;
 }
 
-function lightboxCandidateInfo(candidate) {
+export function lightboxCandidateInfo(candidate) {
   const metadata = candidate.source_metadata || {};
   const heading = [candidate.provider, metadata.remote_id ? `#${metadata.remote_id}` : ''].filter(Boolean).join(' ');
   // The side panel repeats every fact that helps tell similar candidates apart:
   // author, size, match quality, source domain, tags, and characters.
   const facts = [];
   if (candidate.width || candidate.height) facts.push(['Size', `${candidate.width || '?'}×${candidate.height || '?'}`]);
-  if (candidate.file_size) facts.push(['File size', formatBytes(candidate.file_size)]);
+  if (candidate.file_size) facts.push(['File size', appState.formatBytes(candidate.file_size)]);
   if (candidate.match_method) facts.push(['Match', String(candidate.match_method).replaceAll('_', ' ')]);
   if (candidate.confidence != null) facts.push(['Confidence', `${Math.round(Number(candidate.confidence))}%`]);
   if (metadata.domain) facts.push(['Source', metadata.domain]);
@@ -124,7 +133,7 @@ function lightboxCandidateInfo(candidate) {
 // The accept response says whether the file merged into an existing library
 // item or was queued for a duplicate decision, so the user is told what
 // actually happened instead of a generic "applied".
-function acceptOutcomeMessage(result, fallback) {
+export function acceptOutcomeMessage(result, fallback) {
   const outcome = result && result.outcome;
   if (outcome === 'merged') {
     const target = Number(result.duplicate_of ?? result.media_item_id);
@@ -137,8 +146,8 @@ function acceptOutcomeMessage(result, fallback) {
   return fallback;
 }
 
-function openMediaLightbox({contentUrl, type = 'image', title = '', candidates = [], reviewId = null, onPrevReview = null, onNextReview = null, onAdvanceReview = null}) {
-  closeActiveLightbox?.();
+export function openMediaLightbox({contentUrl, type = 'image', title = '', candidates = [], reviewId = null, onPrevReview = null, onNextReview = null, onAdvanceReview = null}) {
+  appState.closeActiveLightbox?.();
   const media = type === 'video'
     ? `<video src="${esc(contentUrl)}" controls autoplay playsinline></video>`
     : `<img src="${esc(contentUrl)}" alt="">`;
@@ -166,8 +175,8 @@ function openMediaLightbox({contentUrl, type = 'image', title = '', candidates =
   node.innerHTML = `<div class="media-lightbox-backdrop" data-close></div><figure class="media-lightbox-window"><div class="media-lightbox-head"><strong>${esc(title)}</strong>${reviewNav}${manual}<a class="icon-btn" href="${esc(contentUrl)}" target="_blank" rel="noopener" title="Open in a new tab"><i data-lucide="external-link"></i></a><button type="button" class="icon-btn" data-close title="Close"><i data-lucide="x"></i></button></div>${sourceForm}${body}${actions}</figure>`;
   document.body.appendChild(node);
   let index = 0;
-  const close = () => { if (closeActiveLightbox === close) closeActiveLightbox = null; node.remove(); document.removeEventListener('keydown', onKey); };
-  closeActiveLightbox = close;
+  const close = () => { if (appState.closeActiveLightbox === close) appState.closeActiveLightbox = null; node.remove(); document.removeEventListener('keydown', onKey); };
+  appState.closeActiveLightbox = close;
   const prevReviewBtn = node.querySelector('.prev-review-item');
   if (prevReviewBtn) {
     prevReviewBtn.disabled = !onPrevReview;
@@ -240,25 +249,25 @@ function openMediaLightbox({contentUrl, type = 'image', title = '', candidates =
       const url = sourceInputNode ? sourceInputNode.value.trim() : '';
       if (!url) return;
       const id = Number(reviewId);
-      if (reviewAccepting.has(id)) return;
+      if (appState.reviewAccepting.has(id)) return;
       const nextItem = onAdvanceReview ? onAdvanceReview() : null;
-      reviewAccepting.add(id);
+      appState.reviewAccepting.add(id);
       applyAcceptStates();
       let resolved = false;
       try {
         const job = await runJob(() => api(`/api/v1/review-items/${reviewId}/source`,{method:'POST',body:JSON.stringify({url})}));
-        reviewSelection.delete(id);
+        appState.reviewSelection.delete(id);
         resolved = true;
         toast(acceptOutcomeMessage(job && job.result, 'Source applied'));
       } catch(error) {
         toast(error.message,true);
       } finally {
-        reviewAccepting.delete(id);
+        appState.reviewAccepting.delete(id);
         applyAcceptStates();
         if (resolved) {
           close();
-          await refreshCounts().catch(() => {});
-          if (currentView === 'review') await showReview();
+          await appState.refreshCounts().catch(() => {});
+          if (appState.currentView === 'review') await showReview();
           openNextReviewItem(nextItem);
         }
       }
@@ -274,24 +283,24 @@ function openMediaLightbox({contentUrl, type = 'image', title = '', candidates =
   // duplicate requests against an already-resolved review.
   const accept = async (url, successMessage) => {
     const id = Number(reviewId);
-    if (reviewAccepting.has(id)) return;
+    if (appState.reviewAccepting.has(id)) return;
     const nextItem = onAdvanceReview ? onAdvanceReview() : null;
-    reviewAccepting.add(id);
+    appState.reviewAccepting.add(id);
     applyAcceptStates();
     let resolved = false;
     try {
       const result = await api(url, {method:'POST'});
-      reviewSelection.delete(id);
+      appState.reviewSelection.delete(id);
       resolved = true;
       toast(acceptOutcomeMessage(result, successMessage));
     } catch(error) {
       toast(error.message, true);
     } finally {
-      reviewAccepting.delete(id);
+      appState.reviewAccepting.delete(id);
       applyAcceptStates();
       close();
-      await refreshCounts().catch(() => {});
-      if (currentView === 'review') await showReview();
+      await appState.refreshCounts().catch(() => {});
+      if (appState.currentView === 'review') await showReview();
       if (resolved) openNextReviewItem(nextItem);
     }
   };
@@ -309,7 +318,7 @@ function openMediaLightbox({contentUrl, type = 'image', title = '', candidates =
   icons();
 }
 
-function reviewAttemptHtml(attempt, latest = false) {
+export function reviewAttemptHtml(attempt, latest = false) {
   const details = attempt.details || {};
   const diagnostics = historyDiagnostics(details);
   const candidateCount = Number(details.candidate_count || 0);
@@ -330,14 +339,14 @@ function reviewAttemptHtml(attempt, latest = false) {
   return `<details class="review-log-entry"${latest ? ' open' : ''}><summary><strong>${esc(outcome)}</strong>${badges ? `<span class="source-badges">${badges}</span>` : ''}<time>${esc(formatDateTime(attempt.created_at))}</time></summary>${facts.length ? `<small>${esc(facts.join(' · '))}</small>` : ''}${message}${diagnosticsBlock}</details>`;
 }
 
-function openReviewSearchLog(reviewId, title = 'Search results') {
-  closeActiveLightbox?.();
+export function openReviewSearchLog(reviewId, title = 'Search results') {
+  appState.closeActiveLightbox?.();
   const node = document.createElement('div');
   node.className = 'media-lightbox review-log-lightbox';
   node.innerHTML = `<div class="media-lightbox-backdrop" data-close></div><figure class="media-lightbox-window review-log-window"><div class="media-lightbox-head"><strong>${esc(title)}</strong><button type="button" class="icon-btn" data-close title="Close"><i data-lucide="x"></i></button></div><div class="review-log-body"><div class="empty">Loading...</div></div></figure>`;
   document.body.appendChild(node);
-  const close = () => { if (closeActiveLightbox === close) closeActiveLightbox = null; node.remove(); document.removeEventListener('keydown', onKey); };
-  closeActiveLightbox = close;
+  const close = () => { if (appState.closeActiveLightbox === close) appState.closeActiveLightbox = null; node.remove(); document.removeEventListener('keydown', onKey); };
+  appState.closeActiveLightbox = close;
   const onKey = event => { if (event.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
   node.querySelectorAll('[data-close]').forEach(element => element.onclick = close);
