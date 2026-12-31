@@ -394,22 +394,43 @@ def _build_filter(
                 return tuple(values)
         return (value,)
 
-    for tag_value in include_tags:
+    def _mode(value: str, modes: tuple[str, ...], index: int) -> str:
+        return modes[index] if index < len(modes) else "contains"
+
+    def _like_pattern(value: str) -> str:
+        escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return f"%{escaped}%"
+
+    def _tag_match_sql(alias: str, values: tuple[str, ...], mode: str) -> str:
+        if mode == "exact":
+            return f"LOWER({alias}.tag) IN (" + ",".join("?" for _ in values) + ")"
+        return "(" + " OR ".join(
+            f"LOWER({alias}.tag) LIKE ? ESCAPE '\\'" for _ in values
+        ) + ")"
+
+    def _tag_match_params(values: tuple[str, ...], mode: str) -> tuple[str, ...]:
+        if mode == "exact":
+            return values
+        return tuple(_like_pattern(value) for value in values)
+
+    for index, tag_value in enumerate(include_tags):
         values = expanded(tag_value)
+        mode = _mode(tag_value, query.tag_modes, index)
         clauses.append(
-            "EXISTS (SELECT 1 FROM media_tags tag WHERE tag.media_item_id = item.id AND LOWER(tag.tag) IN ("
-            + ",".join("?" for _ in values)
-            + "))"
+            "EXISTS (SELECT 1 FROM media_tags tag WHERE tag.media_item_id = item.id AND "
+            + _tag_match_sql("tag", values, mode)
+            + ")"
         )
-        parameters.extend(values)
-    for tag_value in exclude_tags:
+        parameters.extend(_tag_match_params(values, mode))
+    for index, tag_value in enumerate(exclude_tags):
         values = expanded(tag_value)
+        mode = _mode(tag_value, query.excluded_tag_modes, index)
         clauses.append(
-            "NOT EXISTS (SELECT 1 FROM media_tags excluded_tag WHERE excluded_tag.media_item_id = item.id AND LOWER(excluded_tag.tag) IN ("
-            + ",".join("?" for _ in values)
-            + "))"
+            "NOT EXISTS (SELECT 1 FROM media_tags excluded_tag WHERE excluded_tag.media_item_id = item.id AND "
+            + _tag_match_sql("excluded_tag", values, mode)
+            + ")"
         )
-        parameters.extend(values)
+        parameters.extend(_tag_match_params(values, mode))
 
     author_expr = (
         "(',' || LOWER(REPLACE(COALESCE(NULLIF(TRIM(item.author), ''), "

@@ -1,13 +1,15 @@
 import shutil
 from threading import Thread
 
-from flask import Blueprint, Response, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, has_app_context, jsonify, request
 from sqlite3 import IntegrityError
 from urllib.parse import quote, urlsplit
 
 from jiffle.configuration.settings import Settings
 from jiffle.features.collections.workflow import (
     CollectionFailure,
+    collection_tag_matches,
+    parse_collection_tag_modes,
     CollectionFilters,
     _limited_author,
     _operator_filter_clauses,
@@ -175,6 +177,7 @@ def create_collection_preview():
             block_crop=settings.crop_review_enabled,
             query=raw_query,
             extra_filters=extra_filters,
+            default_tag_mode=settings.search_default_mode,
         )
     except CollectionFailure as error:
         return _collection_error(error)
@@ -220,6 +223,7 @@ def replace_collection_preview_item():
             block_crop=settings.crop_review_enabled,
             query=raw_query,
             extra_filters=extra_filters,
+            default_tag_mode=settings.search_default_mode,
         )
         if not preview.items:
             raise CollectionFailure("collections.replacement_unavailable", "No replacement is available.")
@@ -569,6 +573,14 @@ def _validate_composition(
         aliases = build_tag_alias_map(connection)
     included_values = tuple(expand_tag_aliases(tag, aliases) for tag in included_tags)
     excluded_values = tuple(expand_tag_aliases(tag, aliases) for tag in excluded_tags)
+    included_modes, excluded_modes = parse_collection_tag_modes(query)
+    default_mode = (
+        getattr(current_app.config.get("JIFFLE_SETTINGS"), "search_default_mode", "contains")
+        if has_app_context()
+        else "contains"
+    )
+    included_modes = tuple(mode or default_mode for mode in included_modes)
+    excluded_modes = tuple(mode or default_mode for mode in excluded_modes)
     placeholders = ",".join("?" for _ in media_ids)
     found_ids = {
         int(row[0])
@@ -603,8 +615,12 @@ def _validate_composition(
         if int(media_id) not in found_ids:
             raise CollectionFailure("collections.media_not_found", "One or more media items were not found.")
         tags = tags_by_media_id.get(int(media_id), set())
-        if any(not values.intersection(tags) for values in included_values) or any(
-            values.intersection(tags) for values in excluded_values
+        if any(
+            not collection_tag_matches(values, tags, included_modes[index] if index < len(included_modes) else default_mode)
+            for index, values in enumerate(included_values)
+        ) or any(
+            collection_tag_matches(values, tags, excluded_modes[index] if index < len(excluded_modes) else default_mode)
+            for index, values in enumerate(excluded_values)
         ):
             raise CollectionFailure(
                 "collections.composition_stale", "One or more items no longer match the collection tags."
@@ -705,6 +721,10 @@ def validate_collection_preview():
     aliases = build_tag_alias_map(connection) if ids else {}
     included_values = tuple(expand_tag_aliases(tag, aliases) for tag in included)
     excluded_values = tuple(expand_tag_aliases(tag, aliases) for tag in excluded)
+    included_modes, excluded_modes = parse_collection_tag_modes(raw_query)
+    default_mode = getattr(settings, "search_default_mode", "contains")
+    included_modes = tuple(mode or default_mode for mode in included_modes)
+    excluded_modes = tuple(mode or default_mode for mode in excluded_modes)
     rows_by_id = {}
     tags_by_media_id: dict[int, set[str]] = {}
     crop_blocked_ids: set[int] = set()
@@ -749,8 +769,14 @@ def validate_collection_preview():
         else:
             tags = tags_by_media_id.get(media_id, set())
             if (
-                any(not values.intersection(tags) for values in included_values)
-                or any(values.intersection(tags) for values in excluded_values)
+                any(
+                    not collection_tag_matches(values, tags, included_modes[index] if index < len(included_modes) else default_mode)
+                    for index, values in enumerate(included_values)
+                )
+                or any(
+                    collection_tag_matches(values, tags, excluded_modes[index] if index < len(excluded_modes) else default_mode)
+                    for index, values in enumerate(excluded_values)
+                )
                 or (filter_matched_ids is not None and media_id not in filter_matched_ids)
             ):
                 reason = "One or more items no longer match the collection tags."

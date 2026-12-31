@@ -39,6 +39,7 @@ const reviewLocalSearches = new Map();
 let selectedMedia = null;
 let includeTag = ''; let excludeTag = '';
 let librarySearch = '';
+let serverSearchDefaultMode = 'contains';
 let reloadLibrary = null;
 let shelvesCatalog = [];
 let shelfPalette = ['#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#6366f1', '#84cc16', '#f97316'];
@@ -147,6 +148,15 @@ function saveLibraryPrefs(changes) {
   const next = {...libraryPrefs(), ...changes};
   try { localStorage.setItem(LIBRARY_PREFS_KEY, JSON.stringify(next)); } catch {}
   return next;
+}
+function searchDefaultMode() {
+  return serverSearchDefaultMode === 'exact' ? 'exact' : 'contains';
+}
+function searchHintText() {
+  const mode = searchDefaultMode();
+  return mode === 'exact'
+    ? 'Exact tag: christmas. Contains: ~christmas. Escape a leading = or ~ as \\= or \\~.'
+    : 'Contains tag: christmas (finds christmas_clothing). Exact: =christmas. Escape: \\=, \\~.';
 }
 function applyLibraryPrefs() {
   const prefs = libraryPrefs();
@@ -483,6 +493,8 @@ function highlightSearchTokensHtml(value) {
     let styleAttr = '';
     if (token.startsWith('-') && token.length > 1) {
       kindClass = 'is-excluded';
+    } else if (/^-?[=~]/.test(token) || /^-[=~]/.test(token)) {
+      kindClass = 'is-operator';
     } else if (/^shelf:/i.test(token)) {
       kindClass = 'is-shelf';
       const rawShelf = token.slice(6).replace(/^"+|"+$/g, '').trim();
@@ -1240,6 +1252,11 @@ const LIBRARY_SORT_MODES = [
 
 async function showLibrary() {
   const epoch=renderEpoch;
+  try {
+    const settings = await api('/api/v1/settings');
+    if (epoch === renderEpoch) serverSearchDefaultMode = settings.search_default_mode === 'exact' ? 'exact' : 'contains';
+  } catch {}
+  if (epoch !== renderEpoch) return;
   let loadSeq = 0;
   const state = viewState('library');
   librarySearch = state.search ?? librarySearch;
@@ -1255,10 +1272,11 @@ async function showLibrary() {
   const bulkActionsHtml = '<button id="bulkAddShelf" type="button" class="shelf-inline-action add" title="Add selected items to shelf (or create shelf if new)"><i data-lucide="plus"></i></button><button id="bulkRemoveShelf" type="button" class="shelf-inline-action remove" title="Remove selected items from shelf"><i data-lucide="minus"></i></button>';
   workspace.innerHTML = `<div class="library-layout"><div class="library-main">
     <div class="toolbar">
-      <div class="search-wrap has-leading-tools"><button id="mediaTypeBtn" type="button" class="search-inline-btn" title="Media type: All media"><i data-lucide="layers"></i></button><div id="mediaTypeMenu" class="search-popover-menu media-type-popover" hidden>${MEDIA_TYPE_MODES.map(mode => `<button type="button" class="search-popover-item" data-media-type-value="${mode.value}"><span class="popover-item-label"><i data-lucide="${mode.icon}"></i><span>${esc(mode.label)}</span></span></button>`).join('')}</div><button id="librarySortBtn" type="button" class="search-inline-btn" title="Sort: Newest first"><i data-lucide="arrow-up-down"></i></button><div id="librarySortMenu" class="search-popover-menu" hidden>${LIBRARY_SORT_MODES.map(mode => `<button type="button" class="search-popover-item" data-sort-value="${mode.value}"><span>${esc(mode.label)}</span></button>`).join('')}</div><div id="searchBackdrop" class="search-backdrop" aria-hidden="true"></div><input id="search" class="control search has-backdrop" placeholder="Tag, author, domain, source, shelf:, or id:123" autocomplete="off" spellcheck="false"><button id="clearSearch" type="button" class="icon-btn" title="Clear search" ${librarySearch ? '' : 'hidden'}><i data-lucide="x"></i></button><button id="searchBtn" type="button" class="icon-btn" title="Search"><i data-lucide="search"></i></button><div id="librarySearchSuggest" class="tag-suggest" hidden></div></div>
+      <div class="search-wrap has-leading-tools"><button id="mediaTypeBtn" type="button" class="search-inline-btn" title="Media type: All media"><i data-lucide="layers"></i></button><div id="mediaTypeMenu" class="search-popover-menu media-type-popover" hidden>${MEDIA_TYPE_MODES.map(mode => `<button type="button" class="search-popover-item" data-media-type-value="${mode.value}"><span class="popover-item-label"><i data-lucide="${mode.icon}"></i><span>${esc(mode.label)}</span></span></button>`).join('')}</div><button id="librarySortBtn" type="button" class="search-inline-btn" title="Sort: Newest first"><i data-lucide="arrow-up-down"></i></button><div id="librarySortMenu" class="search-popover-menu" hidden>${LIBRARY_SORT_MODES.map(mode => `<button type="button" class="search-popover-item" data-sort-value="${mode.value}"><span>${esc(mode.label)}</span></button>`).join('')}</div><div id="searchBackdrop" class="search-backdrop" aria-hidden="true"></div><input id="search" class="control search has-backdrop" placeholder="${esc(searchHintText())}" autocomplete="off" spellcheck="false" title="${esc(searchHintText())}"><button id="clearSearch" type="button" class="icon-btn" title="Clear search" ${librarySearch ? '' : 'hidden'}><i data-lucide="x"></i></button><button id="searchBtn" type="button" class="icon-btn" title="Search"><i data-lucide="search"></i></button><div id="librarySearchSuggest" class="tag-suggest" hidden></div></div>
       <button id="selectAllLibraryPage" type="button" class="icon-btn" title="Select all items on this page"><i data-lucide="check-square"></i></button>
       ${shelfComboHtml({idPrefix: 'bulkShelf', placeholder: 'Shelf...', value: state.bulkShelfName || '', title: 'Select an existing shelf or type a new name', actionsHtml: bulkActionsHtml})}
     </div>
+    <div id="searchHint" class="search-hint">${esc(searchHintText())}</div>
     <div id="gallery" class="gallery"></div><div id="pager" class="pager"></div></div><div id="inspectorResize" class="inspector-resize" title="Resize panel"></div><aside id="inspector" class="inspector"><div class="empty">Select a file</div></aside></div>`;
   const searchInput = document.querySelector('#search');
   const searchBackdrop = document.querySelector('#searchBackdrop');
@@ -1471,7 +1489,16 @@ async function showLibrary() {
     const flagFilter = `${parsedSearch.hasFlags.map(flag => `&has=${encodeURIComponent(flag)}`).join('')}${parsedSearch.excludedFlags.map(flag => `&exclude_has=${encodeURIComponent(flag)}`).join('')}`;
     const orientationFilter = parsedSearch.orientations.map(orientation => `&orientation=${encodeURIComponent(orientation)}`).join('');
     const dimensionFilter = `${parsedSearch.minWidth != null ? `&min_width=${parsedSearch.minWidth}` : ''}${parsedSearch.maxWidth != null ? `&max_width=${parsedSearch.maxWidth}` : ''}${parsedSearch.minHeight != null ? `&min_height=${parsedSearch.minHeight}` : ''}${parsedSearch.maxHeight != null ? `&max_height=${parsedSearch.maxHeight}` : ''}`;
-    const filters = `${parsedSearch.includedTags.map(tag => `&tag=${encodeURIComponent(tag)}`).join('')}${parsedSearch.excludedTags.map(tag => `&exclude_tag=${encodeURIComponent(tag)}`).join('')}`;
+    const filterParams = new URLSearchParams();
+    parsedSearch.includedTags.forEach((tag, index) => {
+      filterParams.append('tag', tag);
+      filterParams.append('tag_mode', parsedSearch.includedTagModes?.[index] || '');
+    });
+    parsedSearch.excludedTags.forEach((tag, index) => {
+      filterParams.append('exclude_tag', tag);
+      filterParams.append('exclude_tag_mode', parsedSearch.excludedTagModes?.[index] || '');
+    });
+    const filters = filterParams.toString() ? `&${filterParams.toString()}` : '';
     saveViewState('library', {search:librarySearch, offset:libraryOffset, mediaType:selectedType, sort});
     const currentRoute = parseRoute(location.hash);
     if((currentRoute.id && librarySearch!==`id:${currentRoute.id}`) || ((currentRoute.params.has('q') || currentRoute.params.has('shelf')) && librarySearch !== (currentRoute.params.get('q') || (currentRoute.params.get('shelf') ? `shelf:${currentRoute.params.get('shelf').trim().replace(/\s+/g, '_')}` : '')).trim()))history.replaceState(null,'','#library');
@@ -3716,6 +3743,7 @@ async function showSettingsPage() {
     </div></details>
     <details class="settings-section" open><summary><span class="section-icon"><i data-lucide="monitor-cog"></i></span><span><strong>Interface</strong><small>Text size and library display</small></span><i data-lucide="chevron-down"></i></summary><div class="settings-section-body">
       <label class="setting-line toggle-line"><span><strong>Open Library links in a new tab</strong><small>Keeps your current collection or editor open. Saved in this browser; on by default.</small></span><input id="openLibraryInNewTab" type="checkbox" ${prefs.openLibraryInNewTab?'checked':''}><span class="toggle" aria-hidden="true"></span></label>
+      <div class="setting-line"><div><label for="searchDefaultMode">Default tag matching</label><small>Used when a tag has no explicit prefix. "Contains" finds <code>christmas_clothing</code> for <code>christmas</code>. Prefix <code>=</code> always means exact; <code>~</code> always means contains.</small></div><select id="searchDefaultMode" name="search_default_mode" class="control compact-control"><option value="contains" ${data.search_default_mode!=='exact'?'selected':''}>Contains (partial tag)</option><option value="exact" ${data.search_default_mode==='exact'?'selected':''}>Exact tag</option></select></div>
       <div class="setting-line"><div><label>Text size</label><small>Applies immediately and is saved in this browser.</small></div><div class="size-options">${allowedFontSizes.map(size => `<button type="button" class="size-option${size === fontSize ? ' active' : ''}" data-font-size="${size}">${size} px</button>`).join('')}</div></div>
       <div class="setting-line"><div><label for="libraryPageSize">Items per page</label><small>More items reduce paging but use more memory.</small></div><select id="libraryPageSize" class="control compact-control">${[20,40,60,100].map(size => `<option value="${size}" ${size === prefs.pageSize ? 'selected' : ''}>${size}</option>`).join('')}</select></div>
       <div class="setting-line"><div><label for="libraryCardSize">Card size</label><small>Controls grid density on large screens.</small></div><select id="libraryCardSize" class="control compact-control"><option value="small" ${prefs.cardSize==='small'?'selected':''}>Compact</option><option value="medium" ${prefs.cardSize==='medium'?'selected':''}>Medium</option><option value="large" ${prefs.cardSize==='large'?'selected':''}>Large</option></select></div>
@@ -3793,11 +3821,20 @@ async function showSettingsPage() {
     return pairs.filter(([, first, second]) => first !== second).map(([label]) => label).join(', ');
   };
   document.querySelector('#openLibraryInNewTab').onchange = event => saveLibraryPrefs({openLibraryInNewTab:event.target.checked});
+  document.querySelector('#searchDefaultMode').onchange = async event => {
+    const mode = event.target.value === 'exact' ? 'exact' : 'contains';
+    try {
+      const updated = await api('/api/v1/settings',{method:'PATCH',body:JSON.stringify({search_default_mode:mode})});
+      data.search_default_mode = updated.search_default_mode;
+      serverSearchDefaultMode = updated.search_default_mode === 'exact' ? 'exact' : 'contains';
+      toast('Search default saved');
+    } catch (error) { toast(error.message,true); }
+  };
   document.querySelector('#settingsForm').onsubmit = async event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const export_format_rules={};document.querySelectorAll('.format-rule').forEach(row=>export_format_rules[row.querySelector('.rule-source').value]=row.querySelector('.rule-target').value);
-    const payload = {media_path:form.get('media_path'),export_path:form.get('export_path'),thumbnail_path:form.get('thumbnail_path'),import_staging_path:form.get('import_staging_path'),max_items_per_author:Number(form.get('max_items_per_author')),max_image_export_size_bytes:Number(form.get('max_image_export_size_mb'))*1048576,max_video_export_size_bytes:Number(form.get('max_video_export_size_mb'))*1048576,export_format_rules,collection_export_mode:form.get('collection_export_mode'),block_previously_deleted:form.has('block_previously_deleted'),crop_review_enabled:form.has('crop_review_enabled'),trim_review_enabled:form.has('trim_review_enabled'),trim_block_unreviewed_export:form.has('trim_block_unreviewed_export'),crop_vision_format:form.get('crop_vision_format'),crop_vision_url:form.get('crop_vision_url')||null,crop_vision_model:form.get('crop_vision_model')||null,crop_min_area_percent:Number(form.get('crop_min_area_percent')),crop_padding_percent:Number(form.get('crop_padding_percent')),crop_background_tolerance:Number(form.get('crop_background_tolerance')),crop_selected_analysis:form.get('crop_selected_analysis'),background_model:form.get('background_model')||'auto',background_device:form.get('background_device')||'auto'};
+    const payload = {media_path:form.get('media_path'),export_path:form.get('export_path'),thumbnail_path:form.get('thumbnail_path'),import_staging_path:form.get('import_staging_path'),max_items_per_author:Number(form.get('max_items_per_author')),max_image_export_size_bytes:Number(form.get('max_image_export_size_mb'))*1048576,max_video_export_size_bytes:Number(form.get('max_video_export_size_mb'))*1048576,export_format_rules,collection_export_mode:form.get('collection_export_mode'),search_default_mode:form.get('search_default_mode')||'contains',block_previously_deleted:form.has('block_previously_deleted'),crop_review_enabled:form.has('crop_review_enabled'),trim_review_enabled:form.has('trim_review_enabled'),trim_block_unreviewed_export:form.has('trim_block_unreviewed_export'),crop_vision_format:form.get('crop_vision_format'),crop_vision_url:form.get('crop_vision_url')||null,crop_vision_model:form.get('crop_vision_model')||null,crop_min_area_percent:Number(form.get('crop_min_area_percent')),crop_padding_percent:Number(form.get('crop_padding_percent')),crop_background_tolerance:Number(form.get('crop_background_tolerance')),crop_selected_analysis:form.get('crop_selected_analysis'),background_model:form.get('background_model')||'auto',background_device:form.get('background_device')||'auto'};
     ['huggingface_token','crop_vision_key','danbooru_login','danbooru_api_key','e621_login','e621_api_key','gelbooru_user_id','gelbooru_api_key','rule34_user_id','rule34_api_key','furaffinity_cookie_a','furaffinity_cookie_b','saucenao_api_key'].forEach(key => { if (form.get(key)) payload[key]=form.get(key); });
     const lines = name => String(form.get(name) || '').split(/\r?\n/).map(value => value.trim()).filter(Boolean);
     const aliases = {};

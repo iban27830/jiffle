@@ -5,7 +5,7 @@ import re
 
 from flask import Blueprint, current_app, jsonify, request, send_file
 
-from jiffle.configuration.settings import Settings
+from jiffle.configuration.settings import Settings, search_default_mode_value
 from jiffle.features.library.domain import LibraryQuery, MediaItem, MediaType
 from jiffle.features.library.serialization import serialize_media
 from jiffle.features.library.sqlite_repository import SqliteLibraryRepository
@@ -365,6 +365,29 @@ def _parse_query() -> tuple[LibraryQuery | None, str | None]:
     has_flags = tuple(dict.fromkeys(has_flags_list))
     exclude_flags = tuple(dict.fromkeys(exclude_flags_list))
 
+    settings: Settings = current_app.config["JIFFLE_SETTINGS"]
+    default_mode = settings.search_default_mode
+    tag_values = [value.strip().lower() for value in request.args.getlist("tag") if value.strip()]
+    excluded_tag_values = [
+        value.strip().lower() for value in request.args.getlist("exclude_tag") if value.strip()
+    ]
+    raw_modes = request.args.getlist("tag_mode")
+    raw_exclude_modes = request.args.getlist("exclude_tag_mode")
+    tag_modes = []
+    excluded_tag_modes = []
+    for index, _value in enumerate(tag_values):
+        raw = raw_modes[index] if index < len(raw_modes) else None
+        try:
+            tag_modes.append(search_default_mode_value(raw or default_mode))
+        except ValueError:
+            return None, "Tag matching mode must be contains or exact."
+    for index, _value in enumerate(excluded_tag_values):
+        raw = raw_exclude_modes[index] if index < len(raw_exclude_modes) else None
+        try:
+            excluded_tag_modes.append(search_default_mode_value(raw or default_mode))
+        except ValueError:
+            return None, "Tag matching mode must be contains or exact."
+
     return LibraryQuery(
         limit=limit,
         offset=offset,
@@ -375,8 +398,10 @@ def _parse_query() -> tuple[LibraryQuery | None, str | None]:
         media_type=media_type,
         text=text,
         media_id=media_id,
-        tags=tuple(value.strip().lower() for value in request.args.getlist("tag") if value.strip()),
-        excluded_tags=tuple(value.strip().lower() for value in request.args.getlist("exclude_tag") if value.strip()),
+        tags=tuple(tag_values),
+        excluded_tags=tuple(excluded_tag_values),
+        tag_modes=tuple(tag_modes),
+        excluded_tag_modes=tuple(excluded_tag_modes),
         parent_id=_optional_parameter("parent_id"),
         remote_id=remote_id,
         authors=authors,

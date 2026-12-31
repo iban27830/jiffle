@@ -9,6 +9,7 @@ import requests
 from jiffle.configuration.settings import (
     Settings,
     collection_export_mode_value,
+    search_default_mode_value,
     default_storage_paths,
     persist_settings,
 )
@@ -49,6 +50,7 @@ def update_settings():
     allowed = {
         "media_path", "thumbnail_path", "import_staging_path", "export_path",
         "collection_export_mode",
+        "search_default_mode",
         "max_items_per_author", "max_image_export_size_bytes",
         "max_video_export_size_bytes", "export_format_rules", "block_previously_deleted",
         "crop_review_enabled",
@@ -370,6 +372,10 @@ def _validated_update(settings, payload):
         values["collection_export_mode"] = collection_export_mode_value(
             values["collection_export_mode"]
         )
+    if "search_default_mode" in values:
+        values["search_default_mode"] = search_default_mode_value(
+            values["search_default_mode"]
+        )
     if "crop_vision_format" in values and values["crop_vision_format"] not in {"openai", "gemini"}:
         raise ValueError("crop_vision_format must be openai or gemini.")
     if "crop_selected_analysis" in values and values["crop_selected_analysis"] not in {"local", "vision"}:
@@ -418,6 +424,7 @@ def _public_settings(settings):
         "import_staging_path": str(settings.resolved_import_staging_path),
         "export_path": str(settings.resolved_export_path),
         "collection_export_mode": settings.collection_export_mode,
+        "search_default_mode": settings.search_default_mode,
         "max_items_per_author": settings.max_items_per_author,
         "max_image_export_size_bytes": settings.max_image_export_size_bytes,
         "max_video_export_size_bytes": settings.max_video_export_size_bytes,

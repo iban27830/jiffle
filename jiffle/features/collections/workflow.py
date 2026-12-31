@@ -158,12 +158,28 @@ class CollectionFilters:
         return isinstance(key, str) and hasattr(self, key)
 
 
-def parse_collection_query(value: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def _unescape_collection_tag(raw: str) -> str:
+    out = []
+    index = 0
+    while index < len(raw):
+        character = raw[index]
+        if character == "\\" and index + 1 < len(raw) and raw[index + 1] in ("\\", "=", "~"):
+            out.append(raw[index + 1])
+            index += 2
+            continue
+        out.append(character)
+        index += 1
+    return "".join(out)
+
+
+def _parse_collection_tag_query(value: object):
     if not isinstance(value, str):
         raise CollectionFailure("collections.invalid_query", "Query must be a string.")
     tokens = re.findall(r'(?:[^\s"]+|"[^"]*")+', value.strip())
     included: list[str] = []
     excluded: list[str] = []
+    included_modes: list[str] = []
+    excluded_modes: list[str] = []
     for token in tokens:
         lowered = token.lower()
         if lowered.startswith(_OPERATOR_PREFIXES):
@@ -174,10 +190,26 @@ def parse_collection_query(value: object) -> tuple[tuple[str, ...], tuple[str, .
         if target is included and cleaned.startswith("-") and len(cleaned) > 1:
             target = excluded
             cleaned = cleaned[1:].strip().strip('"').strip("'").strip()
+        mode = ""
+        if cleaned.startswith("=") or cleaned.startswith("~"):
+            mode = "exact" if cleaned[0] == "=" else "contains"
+            cleaned = cleaned[1:]
+        cleaned = _unescape_collection_tag(cleaned)
         tag = re.sub(r"\s+", "_", cleaned).lower().strip("_")
         if tag and tag not in target:
             target.append(tag)
-    return tuple(included), tuple(excluded)
+            (excluded_modes if target is excluded else included_modes).append(mode)
+    return tuple(included), tuple(excluded), tuple(included_modes), tuple(excluded_modes)
+
+
+def parse_collection_query(value: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    included, excluded, _included_modes, _excluded_modes = _parse_collection_tag_query(value)
+    return included, excluded
+
+
+def parse_collection_tag_modes(value: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    _included, _excluded, included_modes, excluded_modes = _parse_collection_tag_query(value)
+    return included_modes, excluded_modes
 
 
 def _parse_dimension_bounds(
@@ -454,6 +486,31 @@ def expand_tag_aliases(tag: object, aliases: dict[str, frozenset[str]]) -> froze
     return aliases.get(value, frozenset((value,)))
 
 
+def _collection_tag_like_pattern(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def collection_tag_match_sql(alias: str, values: frozenset[str], mode: str) -> str:
+    if mode == "exact":
+        return f"LOWER({alias}.tag) IN (" + ",".join("?" for _ in values) + ")"
+    return "(" + " OR ".join(
+        f"LOWER({alias}.tag) LIKE ? ESCAPE '\\'" for _ in values
+    ) + ")"
+
+
+def collection_tag_match_params(values: frozenset[str], mode: str) -> tuple[str, ...]:
+    if mode == "exact":
+        return tuple(values)
+    return tuple(_collection_tag_like_pattern(value) for value in values)
+
+
+def collection_tag_matches(values: frozenset[str], tags: set[str], mode: str) -> bool:
+    if mode == "exact":
+        return bool(values.intersection(tags))
+    return any(value in tag for value in values for tag in tags)
+
+
 def build_collection_preview(
     connection: sqlite3.Connection,
     included_tags: tuple[str, ...],
@@ -466,6 +523,7 @@ def build_collection_preview(
     block_crop: bool = False,
     query: str = "",
     extra_filters: CollectionFilters | None = None,
+    default_tag_mode: str = "contains",
 ) -> CollectionComposition:
     filters = extra_filters if extra_filters is not None else parse_collection_filters(query)
     if not included_tags and not filters.has_positive_constraints:
@@ -481,11 +539,15 @@ def build_collection_preview(
         block_crop=block_crop,
         query=query,
         extra_filters=filters,
+        default_tag_mode=default_tag_mode,
     )
     available_count = len(candidates)
     target = min(requested_count, available_count)
     histories = (
-        _collection_histories(connection, included_tags, excluded_tags)
+        _collection_histories(
+            connection, included_tags, excluded_tags,
+            query=query, default_tag_mode=default_tag_mode,
+        )
         if (included_tags or excluded_tags)
         else []
     )
@@ -514,6 +576,7 @@ def choose_replacement_candidate(
     block_crop: bool = False,
     query: str = "",
     extra_filters: CollectionFilters | None = None,
+    default_tag_mode: str = "contains",
 ) -> CollectionCandidate:
     preview = build_collection_preview(
         connection,
@@ -526,6 +589,7 @@ def choose_replacement_candidate(
         block_crop=block_crop,
         query=query,
         extra_filters=extra_filters,
+        default_tag_mode=default_tag_mode,
     )
     if not preview.items:
         raise CollectionFailure("collections.replacement_unavailable", "No replacement is available.")
@@ -1120,6 +1184,7 @@ def _matching_candidates(
     block_crop=False,
     query: str = "",
     extra_filters: CollectionFilters | None = None,
+    default_tag_mode: str = "contains",
 ):
     aliases = build_tag_alias_map(connection)
     filters = extra_filters if extra_filters is not None else parse_collection_filters(query)
@@ -1140,16 +1205,25 @@ def _matching_candidates(
             "NOT (COALESCE(item.trim_review_status, '')='pending' "
             "AND item.derived_from_media_id IS NULL)"
         )
-    for tag in included_tags:
+    tag_modes, excluded_tag_modes = parse_collection_tag_modes(query)
+    for index, tag in enumerate(included_tags):
         values = expand_tag_aliases(tag, aliases)
-        clauses.append("EXISTS (SELECT 1 FROM media_tags mt WHERE mt.media_item_id=item.id AND LOWER(mt.tag) IN (" + ",".join("?" for _ in values) + "))")
-        parameters.extend(values)
-    for tag in excluded_tags:
-        values = expand_tag_aliases(tag, aliases)
+        mode = tag_modes[index] if index < len(tag_modes) and tag_modes[index] else default_tag_mode
         clauses.append(
-            "NOT EXISTS (SELECT 1 FROM media_tags mt WHERE mt.media_item_id=item.id AND LOWER(mt.tag) IN (" + ",".join("?" for _ in values) + "))"
+            "EXISTS (SELECT 1 FROM media_tags mt WHERE mt.media_item_id=item.id AND "
+            + collection_tag_match_sql("mt", values, mode)
+            + ")"
         )
-        parameters.extend(values)
+        parameters.extend(collection_tag_match_params(values, mode))
+    for index, tag in enumerate(excluded_tags):
+        values = expand_tag_aliases(tag, aliases)
+        mode = excluded_tag_modes[index] if index < len(excluded_tag_modes) and excluded_tag_modes[index] else default_tag_mode
+        clauses.append(
+            "NOT EXISTS (SELECT 1 FROM media_tags mt WHERE mt.media_item_id=item.id AND "
+            + collection_tag_match_sql("mt", values, mode)
+            + ")"
+        )
+        parameters.extend(collection_tag_match_params(values, mode))
     if excluded_ids:
         clauses.append(f"item.id NOT IN ({','.join('?' for _ in excluded_ids)})")
         parameters.extend(excluded_ids)
@@ -1171,7 +1245,10 @@ def _matching_candidates(
     )]
 
 
-def _collection_histories(connection, included_tags, excluded_tags):
+def _collection_histories(connection, included_tags, excluded_tags, query="", default_tag_mode="contains"):
+    # History is a quality hint only: use exact equality there even when the
+    # active search mode is contains. The selected collection is still built
+    # from candidates filtered with the requested mode.
     rows = connection.execute(
         "SELECT collection.id, collection.name, collection.created_at, member.media_item_id "
         "FROM collections collection JOIN collection_items member ON member.collection_id=collection.id "

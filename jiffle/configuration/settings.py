@@ -18,6 +18,8 @@ DEFAULT_EXPORT_FORMAT_RULES = (("gif", "mp4"), ("webm", "mp4"))
 
 COLLECTION_EXPORT_MODES = ("download", "folder", "both")
 COLLECTION_EXPORT_MODE_DEFAULT = "download"
+SEARCH_DEFAULT_MODES = ("contains", "exact")
+SEARCH_DEFAULT_MODE_DEFAULT = "contains"
 
 STORAGE_PATH_ENV_VARS = {
     "media_path": "JIFFLE_MEDIA_PATH",
@@ -61,6 +63,14 @@ def default_storage_paths(fallback_root: Path | None = None) -> dict[str, Path]:
     }
 
 
+def search_default_mode_value(value: object) -> str:
+    """Return the canonical default tag matching mode for Library search."""
+    normalized = str(value if value is not None else "").strip().lower()
+    if normalized not in SEARCH_DEFAULT_MODES:
+        raise ValueError("search_default_mode must be contains or exact.")
+    return normalized
+
+
 def collection_export_mode_value(value: object) -> str:
     """Return the canonical collection export delivery mode."""
     normalized = str(value if value is not None else "").strip().lower()
@@ -78,6 +88,7 @@ class Settings:
     import_staging_path: Path | None = None
     export_path: Path | None = None
     collection_export_mode: str = COLLECTION_EXPORT_MODE_DEFAULT
+    search_default_mode: str = SEARCH_DEFAULT_MODE_DEFAULT
     initialize_database: bool = True
     run_jobs_inline: bool = False
     max_items_per_author: int = 5
@@ -149,6 +160,9 @@ class Settings:
             collection_export_mode=collection_export_mode_value(
                 os.environ.get("JIFFLE_COLLECTION_EXPORT_MODE", COLLECTION_EXPORT_MODE_DEFAULT)
             ),
+            search_default_mode=search_default_mode_value(
+                os.environ.get("JIFFLE_SEARCH_DEFAULT_MODE", SEARCH_DEFAULT_MODE_DEFAULT)
+            ),
             crop_vision_url=os.environ.get("JIFFLE_CROP_VISION_URL"),
             crop_vision_key=os.environ.get("JIFFLE_CROP_VISION_KEY"),
             crop_vision_model=os.environ.get("JIFFLE_CROP_VISION_MODEL"),
@@ -170,6 +184,7 @@ class Settings:
             allowed = {
                 "media_path", "thumbnail_path", "import_staging_path", "export_path",
                 "collection_export_mode",
+                "search_default_mode",
                 "max_items_per_author", "max_image_export_size_bytes",
                 "max_video_export_size_bytes", "export_format_rules",
                 "block_previously_deleted",
@@ -196,6 +211,13 @@ class Settings:
                     # An unknown value written by an older build falls back to
                     # the default instead of blocking startup.
                     values.pop("collection_export_mode")
+            if "search_default_mode" in values:
+                try:
+                    values["search_default_mode"] = search_default_mode_value(
+                        values["search_default_mode"]
+                    )
+                except ValueError:
+                    values.pop("search_default_mode")
             if "background_model" in values:
                 # Accept model ids and older aliases written by previous
                 # versions while keeping the persisted setting canonical.
@@ -235,6 +257,7 @@ def persist_settings(settings: Settings) -> None:
         "import_staging_path": str(settings.resolved_import_staging_path),
         "export_path": str(settings.resolved_export_path),
         "collection_export_mode": settings.collection_export_mode,
+        "search_default_mode": settings.search_default_mode,
         "max_items_per_author": settings.max_items_per_author,
         "max_image_export_size_bytes": settings.max_image_export_size_bytes,
         "max_video_export_size_bytes": settings.max_video_export_size_bytes,

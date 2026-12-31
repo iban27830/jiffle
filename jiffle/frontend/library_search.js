@@ -14,6 +14,45 @@ function normalizeTagToken(raw) {
   return unquote(raw).replace(/\s+/g, '_');
 }
 
+function unescapeTagToken(raw) {
+  let out = '';
+  for (let index = 0; index < raw.length; index += 1) {
+    const character = raw[index];
+    if (character !== '\\') {
+      out += character;
+      continue;
+    }
+    const next = raw[index + 1];
+    if (next === '\\' || next === '=' || next === '~') {
+      out += next;
+      index += 1;
+    } else {
+      out += character;
+    }
+  }
+  return out;
+}
+
+function parseTagTerm(raw) {
+  let value = unquote(raw);
+  let mode = '';
+  if (value.startsWith('=') || value.startsWith('~')) {
+    mode = value[0] === '=' ? 'exact' : 'contains';
+    value = value.slice(1);
+  }
+  value = unescapeTagToken(value).replace(/\s+/g, '_');
+  return {value, mode};
+}
+
+export function tagTermForMode(tag, mode, negated = false) {
+  const raw = String(tag ?? '').trim();
+  const prefix = negated ? '-' : '';
+  const escaped = raw.replace(/\\/g, '\\\\').replace(/^([=~])/, '\\$1');
+  if (mode === 'exact') return `${prefix}=${escaped}`;
+  if (mode === 'contains') return `${prefix}~${escaped}`;
+  return `${prefix}${escaped}`;
+}
+
 export const ALLOWED_HAS_FLAGS = [
   'parent',
   'children',
@@ -51,6 +90,8 @@ export function parseLibrarySearch(value) {
   const textTerms = [];
   const includedTags = [];
   const excludedTags = [];
+  const includedTagModes = [];
+  const excludedTagModes = [];
   let minWidth = null;
   let maxWidth = null;
   let minHeight = null;
@@ -126,11 +167,17 @@ export function parseLibrarySearch(value) {
       const val = (textMatch[1] ?? textMatch[2] ?? '').trim();
       if (val) textTerms.push(val);
     } else if (term.startsWith('-') && term.length > 1) {
-      const tag = normalizeTagToken(term.slice(1));
-      if (tag) excludedTags.push(tag);
+      const parsed = parseTagTerm(term.slice(1));
+      if (parsed.value) {
+        excludedTags.push(parsed.value);
+        excludedTagModes.push(parsed.mode);
+      }
     } else {
-      const tag = normalizeTagToken(term);
-      if (tag) includedTags.push(tag);
+      const parsed = parseTagTerm(term);
+      if (parsed.value) {
+        includedTags.push(parsed.value);
+        includedTagModes.push(parsed.mode);
+      }
     }
   }
 
@@ -158,6 +205,8 @@ export function parseLibrarySearch(value) {
     textTerms,
     includedTags,
     excludedTags,
+    includedTagModes,
+    excludedTagModes,
   };
 }
 
@@ -189,6 +238,7 @@ function canonicalTokenKey(rawToken) {
   const str = String(rawToken ?? '').trim();
   const negated = str.startsWith('-') && str.length > 1;
   const body = negated ? str.slice(1) : str;
+  const mode = body.startsWith('=') || body.startsWith('~') ? body[0] : '';
   const opMatch = body.match(/^(author|domain|source|shelf|has|is):(?:"([^"]*)"|(.*))$/i);
   if (opMatch) {
     const op = opMatch[1].toLowerCase();
@@ -196,7 +246,8 @@ function canonicalTokenKey(rawToken) {
     const val = op === 'shelf' ? rawVal.replace(/\s+/g, '_') : (op === 'has' && rawVal === 'shelves' ? 'shelf' : rawVal);
     return {negated, key: `${op}:${val}`};
   }
-  return {negated, key: normalizeTagToken(body).toLowerCase()};
+  const parsed = parseTagTerm(body);
+  return {negated, key: normalizeTagToken(parsed.value).toLowerCase(), mode};
 }
 
 function formatTokenForSearch(rawToken) {
@@ -220,14 +271,14 @@ export function toggleSearchToken(searchValue, token) {
   const target = canonicalTokenKey(token);
   const index = terms.findIndex(existing => {
     const parsed = canonicalTokenKey(existing);
-    return parsed.negated === target.negated && parsed.key === target.key;
+    return parsed.negated === target.negated && parsed.key === target.key && parsed.mode === target.mode;
   });
   if (index >= 0) {
     terms.splice(index, 1);
   } else {
     const oppositeIndex = terms.findIndex(existing => {
       const parsed = canonicalTokenKey(existing);
-      return parsed.negated === !target.negated && parsed.key === target.key;
+      return parsed.negated === !target.negated && parsed.key === target.key && parsed.mode === target.mode;
     });
     if (oppositeIndex >= 0) terms.splice(oppositeIndex, 1);
     terms.push(formatTokenForSearch(token));

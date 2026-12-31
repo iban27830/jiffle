@@ -8,6 +8,7 @@ Open **Settings** and expand the relevant section. Use **Save settings** for app
 
 | Setting | Scope |
 |---|---|
+| **Default tag matching** | Server-wide Library and Collection Builder default: **Contains** finds partial tag names such as `christmas_clothing`; **Exact tag** matches only `christmas`. Override per term with `=` (exact) or `~` (contains). |
 | **Open Library links in a new tab** | This browser; on by default |
 | Font size, cards per page, card size, labels | This browser |
 | Collection and Editor drafts | This tab's session |

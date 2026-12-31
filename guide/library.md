@@ -9,6 +9,10 @@ Open **Library** and enter a query. Examples:
 | Query | Find |
 |---|---|
 | `portrait blue_eyes` | Items with both tags |
+| `christmas` | By default, any tag containing `christmas`, such as `christmas_clothing` |
+| `=christmas` | Only the exact tag `christmas` |
+| `~christmas` | Any tag containing `christmas` (explicit form) |
+| `\=christmas`, `\~christmas` | Literal tags beginning with `=` or `~` |
 | `portrait -comic` | Portraits without the comic tag |
 | `author:artist_name` / `-author:artist_name` | Include or exclude items attributed to an author |
 | `shelf:shelf_name` / `-shelf:shelf_name` | Include or exclude items on a personal shelf |
@@ -20,6 +24,8 @@ Open **Library** and enter a query. Examples:
 | `orientation:portrait` (`landscape`, `square`) | Filter by aspect orientation |
 | `width:>=1920` `height:>=1080` | Filter by pixel dimensions (`>`, `>=`, `<`, `<=`, `=`) |
 | `text:keyword` | Match author, domain, source URL, or tag text |
+
+Tag matching is configurable in **Settings ? Interface ? Default tag matching**. The default is **Contains**; choose **Exact tag** if bare words should match only whole tags. `=` always forces exact matching and `~` always forces contains matching, regardless of the default. Escape a literal leading `=` or `~` with `\`. Collection Builder follows the same tag matching rules.
 
 Tag aliases apply to searches and collection rules. Suggestions appear at the cursor position as you type in the search bar (including `-tag` exclusions, tag aliases, substring matches, `shelf` / `has:shelf` / `-has:shelf`, and `author:`, `source:`, `domain:`, or `shelf:` prefixes), and tokens are highlighted inline inside the search box. Use the leading media-type icon in the search bar to filter by **All media**, **Static images**, **Videos**, **Animated / GIF**, or **Video + Animated (all moving)**, and the sort icon (**Newest first**, **Oldest first**, **Highest resolution**, **Largest file**, **Least used in collections**, **Most used in collections**, **By shelf**, or **Random**) to reorder results.
 

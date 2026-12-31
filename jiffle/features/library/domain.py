@@ -59,6 +59,8 @@ class LibraryQuery:
     media_id: int | None = None
     tags: tuple[str, ...] = ()
     excluded_tags: tuple[str, ...] = ()
+    tag_modes: tuple[str, ...] = ()
+    excluded_tag_modes: tuple[str, ...] = ()
     parent_id: str | None = None
     remote_id: str | None = None
     authors: tuple[str, ...] = ()
