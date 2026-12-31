@@ -1,3 +1,4 @@
+// Shared imports, DOM references, and cross-view state.
 import {parseRoute, libraryHref, editorDraftKey, imageDraftFields, pickImageDraft, restoreImageDraft, restoreTrimDraft, selectionRulesMatch} from './ui_state.js';
 import {api, waitForJob as pollJob} from './api.js';
 const waitForJob = (idOrUrl, onProgress) => pollJob(
@@ -134,6 +135,7 @@ function openEditorForMedia(media, tool = null) {
   navigate(`editor?media=${media.id}${requested ? `&tool=${requested}` : ''}`);
 }
 
+// Browser preferences, font size, and library display settings.
 const FONT_SIZE_KEY = 'jiffle-font-size';
 const allowedFontSizes = [14, 16, 18, 20];
 const LIBRARY_PREFS_KEY = 'jiffle-library-preferences';
@@ -212,6 +214,7 @@ function editSummary(operations=[]) {
 
 // The stage headings make it obvious that a provider is queried twice on
 // purpose: once by hash (exact) and once by similarity (reverse image).
+// Provider diagnostics and review verdict helpers.
 const diagnosticStageHeadings = {
   metadata: 'Metadata',
   exact_search: 'Exact search (file hash)',
@@ -462,6 +465,7 @@ async function copyTextToClipboard(value) {
   if (!copied) throw new Error('Clipboard access is unavailable.');
 }
 
+// Small shared UI helpers (header, toast, clipboard).
 function setHeader(name, detail = '', controls = '') {
   title.textContent = name;
   meta.textContent = detail;
@@ -526,6 +530,7 @@ function bindSearchBackdrop(inputNode, backdropNode) {
   sync();
 }
 
+// Shelf picker, shelf chips, and shelf CRUD helpers.
 function shelfComboHtml({idPrefix, placeholder = 'Shelf...', value = '', color = '', title = 'Select an existing shelf or type a new name', actionsHtml = ''}) {
   const initialColor = color || nextDefaultShelfColor();
   const hasActions = Boolean(actionsHtml);
@@ -783,6 +788,7 @@ function attachShelfCombo(comboNode, options = {}) {
   };
 }
 
+// Tag chips, tag input, search autocomplete, and search highlighting.
 function tagHtml(tag, manual = false) {
   const parsed = parseLibrarySearch(librarySearch);
   const tagLower = String(tag ?? '').toLowerCase();
@@ -1131,6 +1137,7 @@ function attachSearchAutocomplete(input, suggest, onPick) {
   input.addEventListener('blur', () => setTimeout(close, 120));
 }
 
+// Background job polling and scan/import monitors.
 async function runJob(start, onCreated) {
   const created = await start();
   onCreated?.(created);
@@ -1232,6 +1239,7 @@ async function monitorBackgroundScan(job) {
 
 async function restoreBackgroundScanMonitor(){try{const active=await api('/api/v1/background-scan-jobs/active');if(active.job)monitorBackgroundScan(active.job)}catch{}}
 
+// Library view: search, filters, gallery, inspector binding.
 const MEDIA_TYPE_MODES = [
   {value: '', label: 'All media', icon: 'layers'},
   {value: 'image', label: 'Static images', icon: 'image'},
@@ -1626,6 +1634,7 @@ async function showLibrary() {
   restoreScrollState('library');
 }
 
+// Library inspector helpers and dropped-file extraction.
 function bindInspectorResize() {
   const handle = document.querySelector('#inspectorResize');
   const layout = document.querySelector('.library-layout');
@@ -1772,6 +1781,7 @@ async function extractDroppedFilesAndFolder(dataTransfer) {
   return {files: nestedFiles.flat(), folderName: firstDir.name || ''};
 }
 
+// Import view and import history.
 async function showImport() {
   const epoch=renderEpoch;
   setHeader('Import', 'Drop an image or paste a link');
@@ -2072,6 +2082,7 @@ async function showImport() {
   icons(); restoreSetImportMonitor();
 }
 
+// Review queue cards, lightbox, and search-log helpers.
 const reviewReasonLabels = {
   source_required: 'Needs a source', source_candidates: 'Choose a source',
   metadata_update: 'Metadata update', previously_deleted: 'Previously deleted',
@@ -2428,6 +2439,7 @@ function openReviewSearchLog(reviewId, title = 'Search results') {
   });
 }
 
+// Review queue view and actions.
 async function showReview() {
   const epoch=renderEpoch;
   const prefs = reviewPrefs();
@@ -2743,6 +2755,7 @@ function duplicateSideHtml(side, other) {
   return `<figure class="duplicate-side"><img src="${esc(side.thumbnail_url)}" alt="Media #${side.id}" data-open-duplicate="${esc(side.content_url)}" data-duplicate-type="${esc(side.type || 'image')}" data-duplicate-title="Media #${side.id}" title="Open full size"><figcaption class="duplicate-meta"><div class="duplicate-meta-info"><strong>Media #${side.id}</strong>${side.author ? `<span class="duplicate-author">${esc(side.author)}</span>` : ''}<small>${side.width || '?'}×${side.height || '?'} · ${formatBytes(side.file_size)}</small>${badges.length ? `<div class="duplicate-badges">${badges.join('')}</div>` : ''}</div><a class="icon-btn open-duplicate-library" href="${libraryHref(side.id)}" target="${libraryTarget()}" rel="noopener" title="Open in Library" aria-label="Open in Library"><i data-lucide="images"></i></a></figcaption></figure>`;
 }
 
+// Duplicates view.
 async function showDuplicates() {
   const epoch = renderEpoch;
   setHeader('Duplicates','');
@@ -2778,6 +2791,7 @@ async function showDuplicates() {
   icons();
 }
 
+// Editor view: crop, background removal, and trim workflows.
 async function showEditor() {
   setHeader('Editor', 'Crop, backgrounds, and trimming');
   const editorState=viewState('editor');
@@ -3339,6 +3353,7 @@ async function showEditor() {
   await render(editorState.cropStatus || editorState.status ? {cropStatus: editorState.cropStatus || editorState.status} : undefined);
 }
 
+// Collection export state and ZIP/folder delivery helpers.
 function applyCollectionExportStates() {
   document.querySelectorAll('.export[data-id], #exportSavedCollection[data-id]').forEach(button => {
     const id = Number(button.dataset.id);
@@ -3452,6 +3467,7 @@ workspace.addEventListener('click', event => {
   downloadCollectionArchive(button.dataset.id);
 });
 
+// Collections list, saved collection view, and builder.
 async function showCollections() {
   const collectionState=viewState('collections');
   if(collectionState.screen==='builder')return showCollectionBuilder();
@@ -3738,6 +3754,7 @@ async function showCollectionBuilder() {
   }
 }
 
+// Settings view and form wiring.
 async function showSettingsPage() {
   const epoch=renderEpoch;
   setHeader('Settings', 'Interface, limits, and connections');
@@ -3899,6 +3916,7 @@ async function showSettingsPage() {
   icons(); restoreScrollState('settings');
 }
 
+// Application bootstrap, navigation, counters, and keyboard shortcuts.
 function paintEditorCounts() {
   for(const [name,label] of [['crop','Crop'],['background','Background'],['trim','Videos & animations']]){
     document.querySelectorAll(`[data-editor-count="${name}"]`).forEach(node=>node.textContent=String(editorCounts[name]||0));
