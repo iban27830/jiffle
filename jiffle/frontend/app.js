@@ -152,11 +152,12 @@ function saveLibraryPrefs(changes) {
 function searchDefaultMode() {
   return serverSearchDefaultMode === 'exact' ? 'exact' : 'contains';
 }
-function searchHintText() {
+function searchHelpHtml() {
   const mode = searchDefaultMode();
-  return mode === 'exact'
-    ? 'Exact tag: christmas. Contains: ~christmas. Escape a leading = or ~ as \\= or \\~.'
-    : 'Contains tag: christmas (finds christmas_clothing). Exact: =christmas. Escape: \\=, \\~.';
+  const examples = mode === 'exact'
+    ? '<li><code>cat</code> — exact tag</li><li><code>~cat</code> — any tag containing it</li>'
+    : '<li><code>cat</code> — any tag containing it</li><li><code>=cat</code> — exact tag</li>';
+  return `<strong>Search syntax</strong><ul>${examples}<li><code>\\=cat</code>, <code>\\~cat</code> — literal leading symbol</li><li><code>-tag</code> — exclude</li><li><code>author:</code>, <code>shelf:</code> — filters</li></ul>`;
 }
 function applyLibraryPrefs() {
   const prefs = libraryPrefs();
@@ -1272,11 +1273,10 @@ async function showLibrary() {
   const bulkActionsHtml = '<button id="bulkAddShelf" type="button" class="shelf-inline-action add" title="Add selected items to shelf (or create shelf if new)"><i data-lucide="plus"></i></button><button id="bulkRemoveShelf" type="button" class="shelf-inline-action remove" title="Remove selected items from shelf"><i data-lucide="minus"></i></button>';
   workspace.innerHTML = `<div class="library-layout"><div class="library-main">
     <div class="toolbar">
-      <div class="search-wrap has-leading-tools"><button id="mediaTypeBtn" type="button" class="search-inline-btn" title="Media type: All media"><i data-lucide="layers"></i></button><div id="mediaTypeMenu" class="search-popover-menu media-type-popover" hidden>${MEDIA_TYPE_MODES.map(mode => `<button type="button" class="search-popover-item" data-media-type-value="${mode.value}"><span class="popover-item-label"><i data-lucide="${mode.icon}"></i><span>${esc(mode.label)}</span></span></button>`).join('')}</div><button id="librarySortBtn" type="button" class="search-inline-btn" title="Sort: Newest first"><i data-lucide="arrow-up-down"></i></button><div id="librarySortMenu" class="search-popover-menu" hidden>${LIBRARY_SORT_MODES.map(mode => `<button type="button" class="search-popover-item" data-sort-value="${mode.value}"><span>${esc(mode.label)}</span></button>`).join('')}</div><div id="searchBackdrop" class="search-backdrop" aria-hidden="true"></div><input id="search" class="control search has-backdrop" placeholder="${esc(searchHintText())}" autocomplete="off" spellcheck="false" title="${esc(searchHintText())}"><button id="clearSearch" type="button" class="icon-btn" title="Clear search" ${librarySearch ? '' : 'hidden'}><i data-lucide="x"></i></button><button id="searchBtn" type="button" class="icon-btn" title="Search"><i data-lucide="search"></i></button><div id="librarySearchSuggest" class="tag-suggest" hidden></div></div>
+      <div class="search-wrap has-leading-tools has-search-help"><button id="mediaTypeBtn" type="button" class="search-inline-btn" title="Media type: All media"><i data-lucide="layers"></i></button><div id="mediaTypeMenu" class="search-popover-menu media-type-popover" hidden>${MEDIA_TYPE_MODES.map(mode => `<button type="button" class="search-popover-item" data-media-type-value="${mode.value}"><span class="popover-item-label"><i data-lucide="${mode.icon}"></i><span>${esc(mode.label)}</span></span></button>`).join('')}</div><button id="librarySortBtn" type="button" class="search-inline-btn" title="Sort: Newest first"><i data-lucide="arrow-up-down"></i></button><div id="librarySortMenu" class="search-popover-menu" hidden>${LIBRARY_SORT_MODES.map(mode => `<button type="button" class="search-popover-item" data-sort-value="${mode.value}"><span>${esc(mode.label)}</span></button>`).join('')}</div><div id="searchBackdrop" class="search-backdrop" aria-hidden="true"></div><input id="search" class="control search has-backdrop" placeholder="Tag, author, domain, source, shelf:, or id:123" autocomplete="off" spellcheck="false"><button id="searchHelpBtn" type="button" class="icon-btn search-help-btn" title="Search syntax" aria-label="Search syntax"><i data-lucide="info"></i></button><button id="clearSearch" type="button" class="icon-btn" title="Clear search" ${librarySearch ? '' : 'hidden'}><i data-lucide="x"></i></button><button id="searchBtn" type="button" class="icon-btn" title="Search"><i data-lucide="search"></i></button><div id="searchHelpPopover" class="search-help-popover" role="dialog" aria-label="Search syntax" hidden>${searchHelpHtml()}</div><div id="librarySearchSuggest" class="tag-suggest" hidden></div></div>
       <button id="selectAllLibraryPage" type="button" class="icon-btn" title="Select all items on this page"><i data-lucide="check-square"></i></button>
       ${shelfComboHtml({idPrefix: 'bulkShelf', placeholder: 'Shelf...', value: state.bulkShelfName || '', title: 'Select an existing shelf or type a new name', actionsHtml: bulkActionsHtml})}
     </div>
-    <div id="searchHint" class="search-hint">${esc(searchHintText())}</div>
     <div id="gallery" class="gallery"></div><div id="pager" class="pager"></div></div><div id="inspectorResize" class="inspector-resize" title="Resize panel"></div><aside id="inspector" class="inspector"><div class="empty">Select a file</div></aside></div>`;
   const searchInput = document.querySelector('#search');
   const searchBackdrop = document.querySelector('#searchBackdrop');
@@ -1555,6 +1555,20 @@ async function showLibrary() {
   searchInput.addEventListener('input', () => { clearSearchBtn.hidden = !searchInput.value; });
   clearSearchBtn.onclick = () => { searchInput.value = ''; renderSearchBackdrop(searchInput, searchBackdrop); clearSearchBtn.hidden = true; libraryOffset = 0; load(); };
   attachSearchAutocomplete(searchInput, document.querySelector('#librarySearchSuggest'), () => { renderSearchBackdrop(searchInput, searchBackdrop); clearSearchBtn.hidden = !searchInput.value; libraryOffset = 0; load(); });
+  const searchHelpBtn = document.querySelector('#searchHelpBtn');
+  const searchHelpPopover = document.querySelector('#searchHelpPopover');
+  if (searchHelpBtn && searchHelpPopover) {
+    searchHelpBtn.onclick = event => {
+      event.stopPropagation();
+      searchHelpPopover.hidden = !searchHelpPopover.hidden;
+      searchHelpBtn.setAttribute('aria-expanded', String(!searchHelpPopover.hidden));
+    };
+    searchHelpPopover.onclick = event => event.stopPropagation();
+    window.addEventListener('hashchange', () => {
+      searchHelpPopover.hidden = true;
+      searchHelpBtn.setAttribute('aria-expanded', 'false');
+    });
+  }
   document.querySelector('#searchBtn').onclick = () => { libraryOffset = 0; load(); };
   searchInput.onkeydown = event => { if (event.key === 'Enter' && !event.defaultPrevented) { libraryOffset = 0; load(); } };
   const mediaTypeBtn = document.querySelector('#mediaTypeBtn');

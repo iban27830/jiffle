@@ -77,8 +77,14 @@ textarea.control { height: 86px; padding-top: 9px; resize: vertical; }
 .search-wrap.has-leading-tools .search-backdrop { padding-left: 64px; }
 .search-wrap.has-leading-single .search-backdrop { padding-left: 36px; }
 .builder-search .search-backdrop { padding-right: 10px; }
-.search-hint { padding: 5px 12px 0; color: var(--muted); font-size: .78rem; line-height: 1.3; }
-.builder-search-hint { display: block; margin-top: 4px; }
+.search-help-btn { right: 63px; }
+.search-wrap.has-search-help .search { padding-right: 100px; }
+.search-wrap.has-search-help .search-backdrop { padding-right: 100px; }
+.search-help-popover { position: absolute; z-index: 40; top: calc(100% + 5px); right: 0; width: min(360px, calc(100vw - 36px)); padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; box-shadow: 0 10px 24px rgba(20,40,40,.16); color: var(--text); font-size: .82rem; line-height: 1.4; }
+.search-help-popover strong { display: block; margin-bottom: 5px; }
+.search-help-popover ul { margin: 0; padding-left: 18px; }
+.search-help-popover li { margin: 3px 0; }
+.search-help-popover code { padding: 1px 4px; border-radius: 3px; background: var(--surface-2); font-size: .95em; }
 .control.has-backdrop { position: relative; z-index: 2; background: transparent; }
 mark.search-hl-token { display: inline; padding: 2px 0; margin: 0; border-radius: 3px; background: var(--hl-bg); box-shadow: -2px 0 0 var(--hl-bg), 2px 0 0 var(--hl-bg); color: transparent; font-family: inherit; font-size: inherit; line-height: inherit; vertical-align: baseline; }
 mark.search-hl-token.is-tag { --hl-bg: rgba(0, 108, 91, .15); }
@@ -90,6 +96,11 @@ mark.search-hl-token.is-shelf { --hl-bg: color-mix(in srgb, var(--shelf-color, #
 #librarySortBtn { left: 33px; }
 #clearSearch { right: 34px; }
 #searchBtn { right: 5px; }
+.search-wrap.has-search-help #clearSearch { right: 34px; }
+.search-wrap.has-search-help #searchBtn { right: 5px; }
+.search-wrap.has-search-help .search-help-btn { right: 63px; }
+.search-wrap.has-search-help .search { padding-right: 100px; }
+.search-wrap.has-search-help .search-backdrop { padding-right: 100px; }
 #clearSearch:hover, #searchBtn:hover, .search-inline-btn:hover { color: var(--text); background: var(--surface-2); }
 .search-inline-btn.active { color: var(--accent); background: var(--accent-soft); }
 #clearSearch [data-lucide], #searchBtn [data-lucide], .search-inline-btn [data-lucide] { width: 15px; height: 15px; }
