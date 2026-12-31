@@ -1564,9 +1564,11 @@ async function showLibrary() {
       searchHelpBtn.setAttribute('aria-expanded', String(!searchHelpPopover.hidden));
     };
     searchHelpPopover.onclick = event => event.stopPropagation();
-    window.addEventListener('hashchange', () => {
-      searchHelpPopover.hidden = true;
-      searchHelpBtn.setAttribute('aria-expanded', 'false');
+    document.addEventListener('click', event => {
+      if (!searchHelpPopover.hidden && !event.target.closest('#searchHelpPopover') && !event.target.closest('#searchHelpBtn')) {
+        searchHelpPopover.hidden = true;
+        searchHelpBtn.setAttribute('aria-expanded', 'false');
+      }
     });
   }
   document.querySelector('#searchBtn').onclick = () => { libraryOffset = 0; load(); };
